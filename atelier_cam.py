@@ -1601,3 +1601,17 @@ try:
         _fix295.install(module)
 except ImportError:
     _fix295 = None
+
+
+# =============================================================================
+# 2.10.0 - automatic STEP/STL, project versions, shared libraries, simplified panel (atelier_v210.py)
+# =============================================================================
+try:
+    import atelier_v210 as _v210
+    _install_before_210 = install
+
+    def install(module):
+        _install_before_210(module)
+        _v210.install(module)
+except ImportError:
+    _v210 = None

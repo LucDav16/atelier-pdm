@@ -2,6 +2,7 @@
 
 | Version | Main changes |
 |---|---|
+| 2.10.0 | Companion panel: vault browser replaced by an Open Atelier PDM button; automatic STEP and STL for parts; optional project versions with restore and branches; shared component libraries; assembly structure inspector |
 | 2.9.5 beta | First public beta. Compact panel buttons; Explorer-style vault browser in the panel; Vault icons restored |
 | 2.9.4 | Frosted-glass (translucent) panel background |
 | 2.9.3 | Panels open on the CAD program |

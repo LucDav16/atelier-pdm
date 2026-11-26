@@ -10,7 +10,7 @@ a = Analysis(
                            ("atelier_physcad.ico", "icons"), ("atelier_cam.ico", "icons"),
                            ("Atelier PDM Manual.pdf", "docs")]],
     hiddenimports=["atelier_pdm", "atelier_panel", "atelier_secure", "atelier_setup", "atelier_cam",
-                   "atelier_cam_ui", "atelier_finder", "atelier_themes", "atelier_numbering", "atelier_viewer", "atelier_ux", "atelier_pro", "atelier_polish", "atelier_guide", "atelier_flow", "atelier_access", "atelier_states", "atelier_v29", "atelier_fix291", "atelier_fix292", "atelier_fix293", "atelier_fix294", "atelier_fix295", "pypdf", "atelier_help_text", "_logo_pngs", "cryptography.hazmat.primitives.ciphers.aead"],
+                   "atelier_cam_ui", "atelier_finder", "atelier_themes", "atelier_numbering", "atelier_viewer", "atelier_ux", "atelier_pro", "atelier_polish", "atelier_guide", "atelier_flow", "atelier_access", "atelier_states", "atelier_v29", "atelier_fix291", "atelier_fix292", "atelier_fix293", "atelier_fix294", "atelier_fix295", "atelier_common", "atelier_exports", "atelier_projects", "atelier_libshare", "atelier_inspect", "atelier_v210_ui", "atelier_v210", "pypdf", "atelier_help_text", "_logo_pngs", "cryptography.hazmat.primitives.ciphers.aead"],
     excludes=["numpy", "pandas", "matplotlib", "scipy", "PyQt5", "PySide6", "IPython"],
     noarchive=False,
 )

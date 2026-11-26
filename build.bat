@@ -42,7 +42,7 @@ echo.
 echo Building the installer...
 "%ISCC%" /Qp "/DDistDir=%WORK%\dist\Atelier PDM" "/O%~dp0Output" installer.iss || goto :fail
 echo.
-echo Done:  %~dp0Output\AtelierPDM-Setup-2.9.5.exe
+echo Done:  %~dp0Output\AtelierPDM-Setup-2.10.0.exe
 goto :end
 
 :fail

@@ -1,6 +1,6 @@
 ; Inno Setup script for Atelier PDM - run build.bat rather than this directly.
 #define AppName "Atelier PDM"
-#define AppVersion "2.9.5"
+#define AppVersion "2.10.0"
 #define AppExe "Atelier PDM.exe"
 #ifndef DistDir
   #define DistDir "dist\Atelier PDM"
