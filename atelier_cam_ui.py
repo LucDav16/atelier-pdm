@@ -1684,6 +1684,9 @@ def main():
     E.enable_dpi_awareness()
     root = tk.Tk()
     root.withdraw()
+    _ux = getattr(E, "_ux", None)
+    if _ux is not None:
+        _ux.prewarm_emoji_fonts(root)                   # pay the emoji font load behind the sign-in dialog
     E.init_db()
     ctx = E.BootContext(root)
     style = ttk.Style(root)

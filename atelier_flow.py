@@ -33,7 +33,7 @@ import sys
 import time
 import traceback
 
-VERSION = "2.8.3"
+from atelier_version import VERSION
 E = None
 P = None                                   # atelier_pro
 G = None                                   # atelier_guide
@@ -342,11 +342,11 @@ def blocked(name, action):
     return f"'{name}' is {sd['label'].lower()}, so it can't be {action}. An administrator can change its state."
 
 
-def up_issue(filename, new_rev, comment=""):
+def up_issue(filename, new_rev, comment="", *a, **k):
     sd = state_def(state_key(filename))
     if not sd["editable"] and not sd["release"]:
         return "error", blocked(filename, "up-issued")
-    res = P.ORIG["up_issue"](filename, new_rev, comment)
+    res = P.ORIG["up_issue"](filename, new_rev, comment, *a, **k)
     if res and res[0] == "ok" and not sd["editable"]:
         P._set_state(filename, initial(), decided_by=P.user(), decided_at=P.now(), note=f"Revised to {new_rev}",
                      revision=new_rev, requested_by=P.user(), requested_at=P.now())
@@ -520,41 +520,6 @@ def ask_open(app, name):
     return choice["v"]
 
 
-def _hook_open(cls):
-    o_open = cls.action_open
-
-    def action_open(self, *a, **k):
-        f = self.selected
-        info = E.INDEX.files.get(f or "")
-        if not f or info is None or info.is_library:
-            return o_open(self, *a, **k)
-        key = E.file_state(f)[0]
-        if key in ("mine", "new"):
-            return o_open(self, *a, **k)
-        if info.ext not in (E.CAD_MODEL_EXTS | set(getattr(E, "CAD_DRAWING_EXTS", ()))):
-            return o_open(self, *a, **k)
-        choice = ask_open(self, f)
-        if choice == "readonly":
-            try:
-                res = open_readonly(f)
-            except Exception as e:                              # noqa: BLE001
-                res = ("error", f"Couldn't open a read-only copy: {e}")
-            self.report(res, refresh=False)
-        elif choice == "notify":
-            P.watch(f)
-            self.log(f"You'll be told when '{f}' is checked in.", "ok")
-        elif choice == "check":
-            res = E.check_out(f, "Checked out to open")
-            if res[0] == "error":
-                self.report(res, refresh=False)
-                return None
-            self.refresh_all()
-            self.selected = f
-            return o_open(self, *a, **k)
-        return None
-    cls.action_open = action_open
-
-
 # =============================================================================
 # Main window: State column, Properties, menus, approvals
 # =============================================================================
@@ -714,91 +679,6 @@ def show_approvals(app):
     load()
     dlg.geometry(f"{S(940)}x{min(S(560), app.root.winfo_screenheight() - 90)}")
     dlg.show()
-
-
-def _hook_app(m):
-    cls = getattr(m, "AtelierApp", None)
-    if cls is None or getattr(cls, "_atl_flow", False):
-        return
-    cls._atl_flow = True
-    cols = list(getattr(cls, "GRID_COLS", ()))
-    if cols and not any(c[0] == "state" for c in cols):
-        at = next((i + 1 for i, c in enumerate(cols) if c[0] == "status"), len(cols))
-        cols.insert(at, ("state", "State", 130))
-        cls.GRID_COLS = tuple(cols) if isinstance(getattr(cls, "GRID_COLS"), tuple) else cols
-    o_row = cls._row_values
-
-    def _row_values(self, name):
-        r = o_row(self, name)
-        try:
-            in_vault = name in E.INDEX.files and not E.INDEX.files[name].is_library
-            st = state_key(name) if in_vault else None
-            r["state"] = badge(name) if in_vault else ""
-            if st:
-                r["status"] = str(r.get("status", "")).split("  ·  ")[0]
-        except Exception:                                       # noqa: BLE001
-            r.setdefault("state", "")
-        return r
-    cls._row_values = _row_values
-
-    o_build = cls.build_ui
-
-    def build_ui(self, *a, **k):
-        res = o_build(self, *a, **k)
-        install_error_handler(self.root)
-        import tkinter as tk
-        from tkinter import ttk
-        try:
-            host = self.p_pill.master
-            row = ttk.Frame(host, style="CardInner.TFrame")
-            row.pack(after=self.p_pill, anchor="w", fill="x", pady=(0, self.S(8)))
-            ttk.Label(row, text="STATE", style="CardMuted.TLabel").pack(side="left")
-            lab = ttk.Label(row, text="—", style="Card.TLabel")
-            lab.pack(side="left", padx=(self.S(10), 0))
-            mb = ttk.Menubutton(row, text="Change state ▾", style="TMenubutton")
-            menu = tk.Menu(mb, tearoff=0, **(self.menu_colors() if hasattr(self, "menu_colors") else {}))
-            menu.configure(postcommand=lambda: _state_menu(self, menu))
-            mb["menu"] = menu
-            mb.pack(side="right")
-            self._flow_row = (lab, mb)
-        except Exception:                                       # noqa: BLE001
-            log_error("properties state row")
-        return res
-    cls.build_ui = build_ui
-
-    o_sel = getattr(cls, "on_grid_select", None)
-    if o_sel:
-        def on_grid_select(self, *a, **k):
-            res = o_sel(self, *a, **k)
-            try:
-                update_props(self)
-            except Exception:                                   # noqa: BLE001
-                pass
-            return res
-        cls.on_grid_select = on_grid_select
-    o_grid = cls.refresh_grid
-
-    def refresh_grid(self, *a, **k):
-        res = o_grid(self, *a, **k)
-        try:
-            update_props(self)
-        except Exception:                                       # noqa: BLE001
-            pass
-        return res
-    cls.refresh_grid = refresh_grid
-    _hook_open(cls)
-
-    o_ident = getattr(cls, "update_identity", None)
-    if o_ident:
-        def update_identity(self, *a, **k):
-            res = o_ident(self, *a, **k)
-            try:
-                if E.is_admin():
-                    self.account_menu.add_command(label="◆  Release workflow…", command=lambda: workflow_dialog(self))
-            except Exception:                                   # noqa: BLE001
-                pass
-            return res
-        cls.update_identity = update_identity
 
 
 # =============================================================================
@@ -1109,11 +989,6 @@ def install(module):
     module._flow_installed = True
     P = sys.modules.get("atelier_pro")
     G = sys.modules.get("atelier_guide")
-    pol = sys.modules.get("atelier_polish")
-    if pol is not None:
-        pol.VERSION = VERSION
-    if G is not None:
-        G.VERSION = VERSION
     if P is None:
         return
     P._blocked = blocked
@@ -1133,7 +1008,6 @@ def install(module):
         _sync_filters()
     except Exception:                                           # noqa: BLE001
         pass
-    _hook_app(module)
     _hook_admin()
     try:
         import atelier_help_text as H
@@ -1141,3 +1015,101 @@ def install(module):
         H.TIPS[:0] = [t for t in HELP_TIPS if t[0] not in have]
     except ImportError:
         pass
+
+
+# Main-window pieces (joined to the window in atelier_pdm.py)
+def add_state_column(cls):
+    """The State column goes in the file list, right after Status."""
+    cols = list(getattr(cls, "GRID_COLS", ()))
+    if cols and not any(c[0] == "state" for c in cols):
+        at = next((i + 1 for i, c in enumerate(cols) if c[0] == "status"), len(cols))
+        cols.insert(at, ("state", "State", 130))
+        cls.GRID_COLS = tuple(cols) if isinstance(getattr(cls, "GRID_COLS"), tuple) else cols
+
+
+def refine_row(self, name, r):
+    try:
+        in_vault = name in E.INDEX.files and not E.INDEX.files[name].is_library
+        st = state_key(name) if in_vault else None
+        r["state"] = badge(name) if in_vault else ""
+        if st:
+            r["status"] = str(r.get("status", "")).split("  ·  ")[0]
+    except Exception:                                       # noqa: BLE001
+        r.setdefault("state", "")
+    return r
+
+
+def after_build_ui(self):
+    install_error_handler(self.root)
+    import tkinter as tk
+    from tkinter import ttk
+    try:
+        host = self.p_pill.master
+        row = ttk.Frame(host, style="CardInner.TFrame")
+        row.pack(after=self.p_pill, anchor="w", fill="x", pady=(0, self.S(8)))
+        ttk.Label(row, text="STATE", style="CardMuted.TLabel").pack(side="left")
+        lab = ttk.Label(row, text="—", style="Card.TLabel")
+        lab.pack(side="left", padx=(self.S(10), 0))
+        mb = ttk.Menubutton(row, text="Change state ▾", style="TMenubutton")
+        menu = tk.Menu(mb, tearoff=0, **(self.menu_colors() if hasattr(self, "menu_colors") else {}))
+        menu.configure(postcommand=lambda: _state_menu(self, menu))
+        mb["menu"] = menu
+        mb.pack(side="right")
+        self._flow_row = (lab, mb)
+    except Exception:                                       # noqa: BLE001
+        log_error("properties state row")
+
+
+def after_grid_select(self):
+    try:
+        update_props(self)
+    except Exception:                                   # noqa: BLE001
+        pass
+
+
+def after_refresh_grid(self):
+    try:
+        update_props(self)
+    except Exception:                                       # noqa: BLE001
+        pass
+
+
+def after_update_identity(self):
+    try:
+        if E.is_admin():
+            self.account_menu.add_command(label="◆  Release workflow…", command=lambda: workflow_dialog(self))
+    except Exception:                                   # noqa: BLE001
+        pass
+
+
+def wrap_open(orig):
+    def action_open(self, *a, **k):
+        f = self.selected
+        info = E.INDEX.files.get(f or "")
+        if not f or info is None or info.is_library:
+            return orig(self, *a, **k)
+        key = E.file_state(f)[0]
+        if key in ("mine", "new"):
+            return orig(self, *a, **k)
+        if info.ext not in (E.CAD_MODEL_EXTS | set(getattr(E, "CAD_DRAWING_EXTS", ()))):
+            return orig(self, *a, **k)
+        choice = ask_open(self, f)
+        if choice == "readonly":
+            try:
+                res = open_readonly(f)
+            except Exception as e:                              # noqa: BLE001
+                res = ("error", f"Couldn't open a read-only copy: {e}")
+            self.report(res, refresh=False)
+        elif choice == "notify":
+            P.watch(f)
+            self.log(f"You'll be told when '{f}' is checked in.", "ok")
+        elif choice == "check":
+            res = E.check_out(f, "Checked out to open")
+            if res[0] == "error":
+                self.report(res, refresh=False)
+                return None
+            self.refresh_all()
+            self.selected = f
+            return orig(self, *a, **k)
+        return None
+    return action_open

@@ -28,7 +28,6 @@ SolidCraft plugin bridge
     out (status, check out, check in, undo check-out, save to vault) and answered in  ...\\responses.
 """
 import contextlib
-import http.client
 import json
 import os
 import re
@@ -42,7 +41,7 @@ import urllib.parse
 import uuid
 import zipfile
 
-VERSION = "2.9.0"
+from atelier_version import VERSION
 E = None
 ORIG = {}
 _TL = threading.local()
@@ -121,6 +120,7 @@ class Remote:
         self.host, self.port, self.url, self.token = u.hostname, u.port or 8770, url, token
 
     def _conn(self):
+        import http.client                              # deferred: only needed in server mode (~60 ms of ssl+email)
         c = getattr(_TL, "conn", None)
         if c is None or getattr(_TL, "key", None) != (self.host, self.port):
             c = http.client.HTTPConnection(self.host, self.port, timeout=20)
@@ -128,6 +128,7 @@ class Remote:
         return c
 
     def call(self, **req):
+        import http.client
         body = json.dumps(req).encode()
         last = None
         for attempt in range(2):
@@ -155,6 +156,7 @@ class Remote:
         return data
 
     def health(self):
+        import http.client
         c = http.client.HTTPConnection(self.host, self.port, timeout=5)
         try:
             c.request("GET", "/health")
@@ -340,23 +342,6 @@ def _watch(dlg):
         dlg.after(350, lambda: _watch(dlg))
     except Exception:                                           # noqa: BLE001
         pass
-
-
-def _hook_dialogs():
-    cls = getattr(E, "ThemedDialog", None)
-    if cls is None or getattr(cls, "_atl_v29", False):
-        return
-    cls._atl_v29 = True
-    o_show = cls.show
-
-    def show(self, *a, **k):
-        try:
-            self.after(60, lambda: fit(self, force=True))
-            self.after(400, lambda: _watch(self))
-        except Exception:                                       # noqa: BLE001
-            pass
-        return o_show(self, *a, **k)
-    cls.show = show
 
 
 # =============================================================================
@@ -765,35 +750,6 @@ def _extra(app, f):
     return items
 
 
-def _hook_app():
-    cls = getattr(E, "AtelierApp", None)
-    if cls is None or getattr(cls, "_atl_v29", False):
-        return
-    cls._atl_v29 = True
-    o_grid = cls.refresh_grid
-
-    def refresh_grid(self, *a, **k):
-        res = o_grid(self, *a, **k)
-        try:
-            _decorate_grid(self)
-        except Exception:                                       # noqa: BLE001
-            log_error("drawing flags")
-        return res
-    cls.refresh_grid = refresh_grid
-    o_ident = getattr(cls, "update_identity", None)
-    if o_ident:
-        def update_identity(self, *a, **k):
-            res = o_ident(self, *a, **k)
-            try:
-                if E.is_admin():
-                    self.account_menu.add_command(label="🔗  Assemblies & drawings…", command=lambda: settings_dialog(self))
-                self.account_menu.add_command(label="🖧  Server status…", command=lambda: server_status(self))
-            except Exception:                                   # noqa: BLE001
-                pass
-            return res
-        cls.update_identity = update_identity
-
-
 # =============================================================================
 # 6. SolidCraft plugin bridge
 # =============================================================================
@@ -812,7 +768,44 @@ def handle_request(req):
     action = (req.get("action") or "").lower()
     target = req.get("file") or ""
     if action == "ping":
-        return {"ok": True, "message": f"Atelier PDM {VERSION}", "user": user()}
+        return {"ok": True, "message": f"Atelier PDM {VERSION}", "user": user(),
+                "vault": E.VAULT_DIR, "sandbox": E.LOCAL_WORKSPACE, "bridge": bridge_dir()}
+    if action == "next_number":
+        folder = req.get("folder") or ""
+        try:
+            norm = os.path.normpath(folder)
+            if os.path.isabs(norm):
+                v = os.path.normpath(E.VAULT_DIR)
+                rel = os.path.relpath(norm, v) if norm.lower().startswith(v.lower()) else ""
+            else:
+                rel = norm
+        except Exception:                                       # noqa: BLE001
+            rel = folder
+        if not rel or rel == ".":
+            return {"ok": False, "message": "Pick a project's Parts folder first, then ask for a number."}
+        try:
+            ctx = E.numbering_context(rel)
+        except Exception:                                       # noqa: BLE001
+            ctx = None
+        if not ctx or not ctx.get("kind"):
+            return {"ok": False, "message": "That folder isn't inside a project's Parts or Assemblies folder, "
+                                            "so it has no part-number series."}
+        try:
+            if req.get("reserve"):
+                pn = E.reserve_number(ctx["prefix"], ctx["kind"])
+            else:
+                pn = E.peek_next_number(ctx["prefix"], ctx["kind"])
+                if not pn or "\u2014" in str(pn):
+                    return {"ok": False, "message": "Assemblies share the parts series in this scheme - "
+                                                    "use a part number for the file."}
+        except ValueError as e:
+            return {"ok": False, "message": str(e)}
+        except Exception as e:                                  # noqa: BLE001
+            log_error("plugin numbering")
+            return {"ok": False, "message": f"Atelier couldn't make a part number: {e}"}
+        return {"ok": True, "number": pn, "reserved": 1 if req.get("reserve") else 0,
+                "prefix": ctx["prefix"], "kind": ctx["kind"],
+                "message": ("Reserved " if req.get("reserve") else "Next part number: ") + str(pn)}
     if action == "save_to_vault":
         src = target
         folder = req.get("folder") or setting("plugin_default_folder", "")
@@ -824,9 +817,46 @@ def handle_request(req):
         res = E.add_files_to_vault([src], folder, "Saved from the SolidCraft plugin")
         ok = any(l == "ok" for l, _m in res)
         return {"ok": ok, "message": " ".join(m for _l, m in res)}
+    if action == "show_app":
+        try:
+            mw = getattr(E, "_MAIN_WINDOW", None)
+            root = getattr(mw, "root", None) or getattr(E, "root", None)
+            if root is None:
+                return {"ok": False, "message": "Atelier's window isn't up yet - open Atelier PDM first."}
+            try:
+                root.state("normal")
+            except Exception:                               # noqa: BLE001
+                pass
+            root.deiconify()
+            root.lift()
+            try:
+                root.attributes("-topmost", True)
+                root.after(200, lambda: root.attributes("-topmost", False))
+            except Exception:                               # noqa: BLE001
+                pass
+            root.focus_force()
+            return {"ok": True, "message": "Atelier PDM is now in front."}
+        except Exception as e:                              # noqa: BLE001
+            return {"ok": False, "message": f"Could not raise the Atelier window: {e}"}
     name = _vault_name(target)
     if not name:
         return {"ok": False, "message": f"'{os.path.basename(target)}' isn't in the vault. Use Save to Vault first."}
+    if action == "open":
+        key = E.file_state(name)[0]
+        if key in ("mine", "new", "lib") and os.path.exists(E.sandbox_path(name)):
+            res = E.open_in_cad(name)
+            return {"ok": res[0] == "ok", "message": res[1], "file": name,
+                    "mode": "edit" if res[0] == "ok" else ""}
+        fl = sys.modules.get("atelier_flow")
+        if fl is None or not hasattr(fl, "open_readonly"):
+            return {"ok": False, "message": "Check the file out first, then open it."}
+        try:
+            path = fl.open_readonly(name)
+            return {"ok": True, "message": f"Opened a read-only copy of '{name}'. Check it out to make changes.",
+                    "file": name, "mode": "readonly", "path": path}
+        except Exception as e:                                  # noqa: BLE001
+            log_error("plugin open")
+            return {"ok": False, "message": f"Could not open '{name}': {e}"}
     if action == "status":
         rec = E.get_record(name) or {}
         st = E.file_state(name)[1]
@@ -907,11 +937,6 @@ def install(module):
     if getattr(module, "_v29_installed", False):
         return
     module._v29_installed = True
-    for n in ("atelier_polish", "atelier_guide", "atelier_flow", "atelier_access", "atelier_states",
-              "atelier_layout"):
-        mm = sys.modules.get(n)
-        if mm is not None:
-            mm.VERSION = VERSION
     try:
         install_server_mode()
     except Exception:                                           # noqa: BLE001
@@ -930,10 +955,30 @@ def install(module):
         if P is not None and hasattr(P, "extra_menu_items"):
             ORIG["extra"] = P.extra_menu_items
             P.extra_menu_items = _extra
-    for fn in (_hook_dialogs, _hook_app):
-        try:
-            fn()
-        except Exception:                                       # noqa: BLE001
-            log_error("2.9 install")
     if not os.environ.get("ATELIER_NO_BRIDGE"):
         threading.Thread(target=_bridge_loop, daemon=True, name="atelier-plugin-bridge").start()
+
+
+# Main-window and dialog pieces (joined in atelier_pdm.py)
+def before_dialog_show(self):
+    try:
+        self.after(60, lambda: fit(self, force=True))
+        self.after(400, lambda: _watch(self))
+    except Exception:                                       # noqa: BLE001
+        pass
+
+
+def after_refresh_grid(self):
+    try:
+        _decorate_grid(self)
+    except Exception:                                       # noqa: BLE001
+        log_error("drawing flags")
+
+
+def after_update_identity(self):
+    try:
+        if E.is_admin():
+            self.account_menu.add_command(label="🔗  Assemblies & drawings…", command=lambda: settings_dialog(self))
+        self.account_menu.add_command(label="🖧  Server status…", command=lambda: server_status(self))
+    except Exception:                                   # noqa: BLE001
+        pass

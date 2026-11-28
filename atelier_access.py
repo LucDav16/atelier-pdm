@@ -32,7 +32,7 @@ import sys
 import time
 import traceback
 
-VERSION = "2.8.4"
+from atelier_version import VERSION
 E = None
 ORIG = {}
 BUILTIN = "admin"
@@ -95,22 +95,6 @@ def repair_layout(widget, _depth=0):
     for k in kids:
         moved += repair_layout(k, _depth + 1)
     return moved
-
-
-def _hook_dialogs(m):
-    cls = getattr(m, "ThemedDialog", None)
-    if cls is None or getattr(cls.show, "_atl_access", False):
-        return
-    orig = cls.show
-
-    def show(self, *a, **k):
-        try:
-            repair_layout(self)
-        except Exception:                                       # noqa: BLE001
-            log_error("dialog layout")
-        return orig(self, *a, **k)
-    show._atl_access = True
-    cls.show = show
 
 
 # =============================================================================
@@ -444,32 +428,6 @@ def action_export(app):
 # =============================================================================
 # Main window and Administration
 # =============================================================================
-def _hook_app(m):
-    cls = getattr(m, "AtelierApp", None)
-    if cls is None or getattr(cls, "_atl_access", False):
-        return
-    cls._atl_access = True
-    o_build = cls.build_ui
-
-    def build_ui(self, *a, **k):
-        res = o_build(self, *a, **k)
-        try:
-            self.grid.configure(selectmode="extended")          # Ctrl / Shift-click several files
-        except Exception:                                       # noqa: BLE001
-            pass
-
-        def check_admin():
-            try:
-                if ensure_builtin_admin() and E.is_admin():
-                    ask_admin_password(self)
-            except Exception:                                   # noqa: BLE001
-                log_error("admin password check")
-        self.root.after(1800, check_admin)
-        return res
-    cls.build_ui = build_ui
-    cls.action_export = lambda self: action_export(self)
-
-
 def _security_section(app, parent, dlg, S, run, regrab):
     import tkinter as tk
     from tkinter import ttk
@@ -520,10 +478,6 @@ def install(module):
     if getattr(module, "_access_installed", False):
         return
     module._access_installed = True
-    for mod_name in ("atelier_polish", "atelier_guide", "atelier_flow"):
-        mm = sys.modules.get(mod_name)
-        if mm is not None:
-            mm.VERSION = VERSION
     try:
         migrate_working_folder()
     except Exception:                                           # noqa: BLE001
@@ -537,8 +491,6 @@ def install(module):
         if hasattr(module, n) and n not in ORIG:
             ORIG[n] = getattr(module, n)
             setattr(module, n, fn)
-    _hook_dialogs(module)
-    _hook_app(module)
     _hook_admin()
     try:
         update_help()
@@ -597,3 +549,26 @@ def _fix(text):
     for a, b in REPLACE:
         text = text.replace(a, b)
     return text
+
+
+# Main-window and dialog pieces (joined in atelier_pdm.py)
+def before_dialog_show(self):
+    try:
+        repair_layout(self)
+    except Exception:                                       # noqa: BLE001
+        log_error("dialog layout")
+
+
+def after_build_ui(self):
+    try:
+        self.grid.configure(selectmode="extended")          # Ctrl / Shift-click several files
+    except Exception:                                       # noqa: BLE001
+        pass
+
+    def check_admin():
+        try:
+            if ensure_builtin_admin() and E.is_admin():
+                ask_admin_password(self)
+        except Exception:                                   # noqa: BLE001
+            log_error("admin password check")
+    self.root.after(1800, check_admin)

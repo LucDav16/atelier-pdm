@@ -15,9 +15,6 @@ Atelier PDM - usability (atelier_ux.py)  2.7.6
 
 Installed by atelier_cam.install(). Every piece falls back quietly if it can't be set up.
 """
-import base64
-import importlib.abc
-import importlib.util
 import os
 import re
 import shutil as _shutil
@@ -31,6 +28,25 @@ _IMGS = {}
 _WINDOWS = weakref.WeakSet()
 _DROP_REFS = []
 STATE = {"header": None, "help": None, "app": None}
+
+
+def prewarm_emoji_fonts(root):
+    """Windows: the first widget whose text holds an emoji outside the Basic Multilingual Plane (🗂, 📁, 🔒 …)
+    makes Tk load its fallback font, which freezes that window for ~0.7 s. Every process pays it once.
+    Scheduling it here - the caller does so while the sign-in dialog is up - hides the pause instead of
+    spending it while the main window or panel is being built."""
+    if not WIN:
+        return
+
+    def warm():
+        try:
+            from tkinter import ttk
+            b = ttk.Button(root, text="\U0001F5C2")     # an astral-plane character triggers the font load
+            root.update_idletasks()
+            b.destroy()
+        except Exception:                                # noqa: BLE001 - never break start-up
+            pass
+    root.after(50, warm)
 
 
 def _settings():
@@ -719,147 +735,8 @@ def handle_drop(ctx, paths, x_root, y_root):
 
 
 # =============================================================================
-# Hooks
+# Switching it on
 # =============================================================================
-def _hook_app(module):
-    cls = getattr(module, "AtelierApp", None)
-    if cls is None or getattr(cls, "_atl_ux", False):
-        return
-    cls._atl_ux = True
-
-    orig_logo = getattr(cls, "draw_logo", None)
-    if orig_logo:
-        def draw_logo(self):
-            if not paint_logo(self.logo, self.S(30), self.t["header_bg"]):
-                orig_logo(self)
-        cls.draw_logo = draw_logo
-
-    orig_apply = getattr(cls, "apply_theme", None)
-    if orig_apply:
-        def apply_theme(self, *a, **k):
-            res = orig_apply(self, *a, **k)
-            retheme_all(self.t.get("header_bg"), self.t.get("header_fg"))
-            return res
-        cls.apply_theme = apply_theme
-
-    orig_build = getattr(cls, "build_ui", None)
-    if orig_build:
-        def build_ui(self, *a, **k):
-            res = orig_build(self, *a, **k)
-            STATE["app"] = self
-            try:
-                from tkinter import ttk
-                ttk.Button(self.toolbar, text="❓  Help", style="Tool.TButton",
-                           command=lambda: open_help(self.root)).pack(side="right", padx=(0, 4))
-            except Exception:                                   # noqa: BLE001
-                pass
-            self.root.after(400, lambda: enable_drop(self.root, lambda p, x, y: handle_drop(self, p, x, y)))
-            return res
-        cls.build_ui = build_ui
-
-    orig_ident = getattr(cls, "update_identity", None)
-    if orig_ident:
-        def update_identity(self, *a, **k):
-            res = orig_ident(self, *a, **k)
-            try:
-                m = self.account_menu
-                m.add_separator()
-                m.add_command(label="❓  Help   F1", command=lambda: open_help(self.root))
-                if pdf_path():
-                    m.add_command(label="📄  PDF manual", command=lambda: E.open_path(pdf_path()))
-                m.add_command(label=("✓ " if tips_on() else "    ") + "Hover tips", command=lambda: toggle_tips(self))
-            except Exception:                                   # noqa: BLE001
-                pass
-            return res
-        cls.update_identity = update_identity
-
-
-def _patch_panel(mod):
-    cls = getattr(mod, "Panel", None)
-    if cls is None or getattr(cls, "_atl_ux", False):
-        return
-    cls._atl_ux = True
-    orig_logo = getattr(cls, "_draw_logo", None)
-    if orig_logo:
-        def _draw_logo(self):
-            if not paint_logo(self.logo, self.S(22), self.t["header_bg"]):
-                orig_logo(self)
-        cls._draw_logo = _draw_logo
-    orig_rail = getattr(cls, "_theme_rail", None)
-    if orig_rail:
-        def _theme_rail(self, *a, **k):
-            res = orig_rail(self, *a, **k)
-            try:
-                paint_logo(self.rail_logo, self.S(20), self.t["header_bg"])
-            except Exception:                                   # noqa: BLE001
-                pass
-            return res
-        cls._theme_rail = _theme_rail
-    orig_apply = getattr(cls, "apply_theme", None)
-    if orig_apply:
-        def apply_theme(self, *a, **k):
-            res = orig_apply(self, *a, **k)
-            retheme_all(self.t.get("header_bg"), self.t.get("header_fg"))
-            return res
-        cls.apply_theme = apply_theme
-    orig_init = cls.__init__
-
-    def __init__(self, *a, **k):
-        orig_init(self, *a, **k)
-        STATE["app"] = self
-        try:
-            self.root.after(600, lambda: enable_drop(self.root, lambda p, x, y: handle_drop(self, p, x, y)))
-        except Exception:                                       # noqa: BLE001
-            pass
-    cls.__init__ = __init__
-    orig_menu = getattr(cls, "build_menu", None)
-    if orig_menu:
-        def build_menu(self, *a, **k):
-            res = orig_menu(self, *a, **k)
-            try:
-                self.menu.add_separator()
-                self.menu.add_command(label="❓  Help   F1", command=lambda: open_help(self.root, "Companion panels"))
-            except Exception:                                   # noqa: BLE001
-                pass
-            return res
-        cls.build_menu = build_menu
-
-
-class _Wrap(importlib.abc.Loader):
-    def __init__(self, inner):
-        self.inner = inner
-
-    def create_module(self, spec):
-        return self.inner.create_module(spec) if hasattr(self.inner, "create_module") else None
-
-    def exec_module(self, module):
-        self.inner.exec_module(module)
-        try:
-            _patch_panel(module)
-        except Exception:                                       # noqa: BLE001
-            pass
-
-
-class _PanelFinder(importlib.abc.MetaPathFinder):
-    """Patches atelier_panel as soon as it's imported (it's only imported when a panel is started)."""
-
-    def find_spec(self, name, path, target=None):
-        if name != "atelier_panel":
-            return None
-        try:
-            sys.meta_path.remove(self)
-        except ValueError:
-            pass
-        try:
-            spec = importlib.util.find_spec(name)
-        except Exception:                                       # noqa: BLE001
-            spec = None
-        if spec is None or spec.loader is None:
-            return None
-        spec.loader = _Wrap(spec.loader)
-        return spec
-
-
 def install(module):
     global E
     E = module
@@ -872,8 +749,38 @@ def install(module):
             fn()
         except Exception:                                       # noqa: BLE001
             pass
-    _hook_app(module)
-    if "atelier_panel" in sys.modules:
-        _patch_panel(sys.modules["atelier_panel"])
-    else:
-        sys.meta_path.insert(0, _PanelFinder())
+
+
+# Main-window pieces (joined to the window in atelier_pdm.py; the panel calls the same helpers directly)
+def wrap_draw_logo(orig):
+    def draw_logo(self):
+        if not paint_logo(self.logo, self.S(30), self.t["header_bg"]):
+            orig(self)
+    return draw_logo
+
+
+def after_apply_theme(self):
+    retheme_all(self.t.get("header_bg"), self.t.get("header_fg"))
+
+
+def after_build_ui(self):
+    STATE["app"] = self
+    try:
+        from tkinter import ttk
+        ttk.Button(self.toolbar, text="❓  Help", style="Tool.TButton",
+                   command=lambda: open_help(self.root)).pack(side="right", padx=(0, 4))
+    except Exception:                                   # noqa: BLE001
+        pass
+    self.root.after(400, lambda: enable_drop(self.root, lambda p, x, y: handle_drop(self, p, x, y)))
+
+
+def after_update_identity(self):
+    try:
+        m = self.account_menu
+        m.add_separator()
+        m.add_command(label="❓  Help   F1", command=lambda: open_help(self.root))
+        if pdf_path():
+            m.add_command(label="📄  PDF manual", command=lambda: E.open_path(pdf_path()))
+        m.add_command(label=("✓ " if tips_on() else "    ") + "Hover tips", command=lambda: toggle_tips(self))
+    except Exception:                                   # noqa: BLE001
+        pass

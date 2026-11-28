@@ -22,7 +22,6 @@ Part-numbering scheme (account menu > Part numbering scheme…, administrators)
 Installed by atelier_cam.install(). If the scheme can't be read, the standard scheme is used.
 """
 import copy
-import html
 import json
 import os
 import re
@@ -551,22 +550,6 @@ def designer(app):
 # =============================================================================
 # Hooks
 # =============================================================================
-def _hook_ui(module):
-    cls = getattr(module, "AtelierApp", None)
-    orig = getattr(cls, "update_identity", None) if cls else None
-    if orig is not None and not getattr(orig, "_numbering", False):
-        def update_identity(self, *a, **k):
-            res = orig(self, *a, **k)
-            try:
-                m = self.account_menu
-                m.add_separator()
-                m.add_command(label="🔢  Part numbering scheme…", command=lambda: designer(self))
-            except Exception:                                    # noqa: BLE001
-                pass
-            return res
-        update_identity._numbering = True
-        cls.update_identity = update_identity
-
 def install(module):
     global E
     E = module
@@ -577,4 +560,13 @@ def install(module):
     _patch_engine(module)
     _use(copy.deepcopy(DEFAULT))                                 # until the vault's own scheme is read
     _STATE["at"] = 0.0
-    _hook_ui(module)
+
+
+# Account menu entry (joined to the window in atelier_pdm.py)
+def after_update_identity(self):
+    try:
+        m = self.account_menu
+        m.add_separator()
+        m.add_command(label="🔢  Part numbering scheme…", command=lambda: designer(self))
+    except Exception:                                    # noqa: BLE001
+        pass

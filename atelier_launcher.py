@@ -1,6 +1,6 @@
 """
-Atelier PDM launcher (atelier_launcher.py)  -  2.7.0
-====================================================
+Atelier PDM launcher (atelier_launcher.py)
+==========================================
 
 The one program the installer puts on the PC ("Atelier PDM.exe"). Start-menu shortcuts run it with:
 
@@ -227,6 +227,11 @@ def prepare_cad(engine, panel, key, sleep=time.sleep):
         return False                                                # older panel: it starts the program itself
     app = apps[key]
     names = {n.lower() for n in app.exe_names}
+    if os.environ.get("ATELIER_ATTACH"):
+        # started from Atelier: the CAD program is already starting, so wait for it instead of starting a second copy
+        os.environ.pop("ATELIER_ATTACH", None)
+        wait_for_window(find, names, timeout=60, sleep=sleep)
+        return True
     if find(names):
         return True                                                 # already running: just attach to it
     exe = find_cad_exe(engine, panel, app)

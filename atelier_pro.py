@@ -39,7 +39,6 @@ import io
 import json
 import os
 import queue
-import re
 import shutil
 import sqlite3
 import struct
@@ -1977,176 +1976,6 @@ class _MenuHook:
 # =============================================================================
 # Hooks into the main window
 # =============================================================================
-def _hook_app(m):
-    cls = getattr(m, "AtelierApp", None)
-    if cls is None or getattr(cls, "_pro", False):
-        return
-    cls._pro = True
-
-    o_build = cls.build_ui
-
-    def build_ui(self, *a, **k):
-        res = o_build(self, *a, **k)
-        _UI["app"] = self
-        tk, ttk, mb, fd = _tk()
-        try:
-            self._pro_appr_btn = ttk.Button(self.toolbar, text="✔  Approvals", style="Tool.TButton",
-                                            command=lambda: show_approvals(self))
-            self._pro_appr_btn.pack(side="right", padx=(0, 4))
-        except Exception:                                       # noqa: BLE001
-            pass
-        try:                                                    # filter sits with the search box in the header
-            wrap = self.search_entry.master
-            self._pro_filter = tk.StringVar(value=local_settings().get("list_filter", FILTERS[0]))
-            cb = ttk.Combobox(wrap, textvariable=self._pro_filter, values=FILTERS, state="readonly", width=18,
-                              style="Header.TCombobox")
-            cb.pack(side="left", padx=(self.S(8), 0), after=self.search_entry)
-            cb.bind("<<ComboboxSelected>>", lambda e: (save_local(list_filter=self._pro_filter.get()),
-                                                       cb.selection_clear(), self.refresh_grid()))
-            self._pro_filter_cb = cb
-        except Exception:                                       # noqa: BLE001
-            self._pro_filter = None
-        try:                                                    # Gallery is a view, so it lives on the toolbar
-            self._pro_gallery_btn = ttk.Button(self.toolbar, text="▦  Gallery", style="Tool.TButton",
-                                               command=lambda: show_gallery(self))
-            self._pro_gallery_btn.pack(side="right", padx=(0, 4))
-        except Exception:                                       # noqa: BLE001
-            pass
-        try:
-            self.root.protocol("WM_DELETE_WINDOW", lambda: on_close(self))
-        except Exception:                                       # noqa: BLE001
-            pass
-        self.root.after(2500, lambda: poll(self))
-        self.root.after(20000, lambda: auto_backup(self))
-        self.root.after(1500, lambda: offer_tour(self))
-        self.root.after(1200, lambda: update_approvals_button(self))
-        return res
-    cls.build_ui = build_ui
-
-    o_grid = cls.refresh_grid
-
-    def refresh_grid(self, *a, **k):
-        var = getattr(self, "_pro_filter", None)
-        flt = var.get() if var is not None else FILTERS[0]
-        if flt == FILTERS[0]:
-            return o_grid(self, *a, **k)
-        saved = self.current_folder
-        self.current_folder = "*"
-        try:
-            res = o_grid(self, *a, **k)
-        finally:
-            self.current_folder = saved
-        states, watched = all_states(), watching()
-        n = 0
-        for iid in list(self.grid.get_children("")):
-            name = (self.row_map.get(iid) or (None,))[0]
-            if name and matches_filter(name, flt, states, watched):
-                n += 1
-                continue
-            for kid in self.grid.get_children(iid):
-                self.row_map.pop(kid, None)
-            self.row_map.pop(iid, None)
-            self.grid.delete(iid)
-        try:
-            self.grid_title.configure(text=f"COMPONENTS  ·  {flt.upper()}  ·  ALL FOLDERS")
-            self.count_label.configure(text=f"{n} item{'s' if n != 1 else ''}")
-        except Exception:                                       # noqa: BLE001
-            pass
-        return res
-    cls.refresh_grid = refresh_grid
-
-    o_row = getattr(cls, "_row_values", None)
-    if o_row:
-        def _row_values(self, name):
-            r = o_row(self, name)
-            st = state_of(name)["state"] if name in E.INDEX.files else IN_WORK
-            if st != IN_WORK:
-                r["status"] = f"{r['status']}  ·  {st}"
-            return r
-        cls._row_values = _row_values
-
-    o_props = getattr(cls, "update_properties", None)
-    if o_props:
-        def update_properties(self, *a, **k):
-            res = o_props(self, *a, **k)
-            try:
-                f = self.selected
-                if f and f in E.INDEX.files:
-                    st = state_of(f)["state"]
-                    if st != IN_WORK:
-                        self.p_pill.configure(text=f"{self.p_pill.cget('text')}  ·  {st.upper()}")
-            except Exception:                                   # noqa: BLE001
-                pass
-            return res
-        cls.update_properties = update_properties
-
-    o_states = getattr(cls, "update_action_states", None)
-    if o_states:
-        def update_action_states(self, *a, **k):
-            res = o_states(self, *a, **k)
-            try:
-                f = self.selected
-                if f and state_of(f)["state"] in LOCKED_STATES and "checkout" in self.btn:
-                    self.btn["checkout"].state(["disabled"])
-            except Exception:                                   # noqa: BLE001
-                pass
-            return res
-        cls.update_action_states = update_action_states
-
-    o_menu = getattr(cls, "show_grid_menu", None)
-    if o_menu:
-        def show_grid_menu(self, event):
-            try:
-                iid = self.grid.identify_row(event.y)
-                f = (self.row_map.get(iid) or (None,))[0] if iid and not self.grid.parent(iid) else None
-                items = extra_menu_items(self, f) if f else []
-            except Exception:                                   # noqa: BLE001
-                items = []
-            if not items:
-                return o_menu(self, event)
-            with _MenuHook(items):
-                return o_menu(self, event)
-        cls.show_grid_menu = show_grid_menu
-
-    o_up = getattr(cls, "action_up_issue", None)
-    if o_up:
-        def action_up_issue(self, bump):
-            f = self.selected
-            if f:
-                try:
-                    used = where_used(f)
-                except Exception:                               # noqa: BLE001
-                    used = {}
-                if used:
-                    tk, ttk, mb, fd = _tk()
-                    lst = "\n".join("• " + n for n in list(used)[:10]) + ("\n…" if len(used) > 10 else "")
-                    if not mb.askyesno("Used in assemblies", f"'{f}' is used in:\n\n{lst}\n\nThose assemblies will "
-                                       "use the new revision. Carry on?", icon="warning", parent=self.root):
-                        return None
-            return o_up(self, bump)
-        cls.action_up_issue = action_up_issue
-
-    o_ident = getattr(cls, "update_identity", None)
-    if o_ident:
-        def update_identity(self, *a, **k):
-            res = o_ident(self, *a, **k)
-            try:
-                mm = self.account_menu
-                mm.add_separator()
-                mm.add_command(label="⇧  Check in all…", command=lambda: ui_check_in_all(self))
-                mm.add_command(label="▦  Gallery", command=lambda: show_gallery(self))
-                mm.add_command(label="✔  Approvals…", command=lambda: show_approvals(self))
-                mm.add_command(label="🧭  Take the tour", command=lambda: start_tour(self, offer_sample=False))
-                mm.add_command(label="📦  Create sample project", command=lambda: ui_sample(self))
-                if E.is_admin():
-                    mm.add_command(label="🛡  Backups & integrity…", command=lambda: show_maintenance(self))
-                    mm.add_command(label="⚙  Release settings…", command=lambda: release_settings(self))
-            except Exception:                                   # noqa: BLE001
-                pass
-            return res
-        cls.update_identity = update_identity
-
-
 # =============================================================================
 # Help
 # =============================================================================
@@ -2238,5 +2067,149 @@ def install(module):
     except Exception:                                           # noqa: BLE001
         pass
     _wrap_engine(module)
-    _hook_app(module)
     _add_help()
+
+
+# Main-window pieces (joined to the window in atelier_pdm.py)
+def after_build_ui(self):
+    _UI["app"] = self
+    tk, ttk, mb, fd = _tk()
+    try:
+        self._pro_appr_btn = ttk.Button(self.toolbar, text="✔  Approvals", style="Tool.TButton",
+                                        command=lambda: show_approvals(self))
+        self._pro_appr_btn.pack(side="right", padx=(0, 4))
+    except Exception:                                       # noqa: BLE001
+        pass
+    try:                                                    # filter sits with the search box in the header
+        wrap = self.search_entry.master
+        self._pro_filter = tk.StringVar(value=local_settings().get("list_filter", FILTERS[0]))
+        cb = ttk.Combobox(wrap, textvariable=self._pro_filter, values=FILTERS, state="readonly", width=18,
+                          style="Header.TCombobox")
+        cb.pack(side="left", padx=(self.S(8), 0), after=self.search_entry)
+        cb.bind("<<ComboboxSelected>>", lambda e: (save_local(list_filter=self._pro_filter.get()),
+                                                   cb.selection_clear(), self.refresh_grid()))
+        self._pro_filter_cb = cb
+    except Exception:                                       # noqa: BLE001
+        self._pro_filter = None
+    try:                                                    # Gallery is a view, so it lives on the toolbar
+        self._pro_gallery_btn = ttk.Button(self.toolbar, text="▦  Gallery", style="Tool.TButton",
+                                           command=lambda: show_gallery(self))
+        self._pro_gallery_btn.pack(side="right", padx=(0, 4))
+    except Exception:                                       # noqa: BLE001
+        pass
+    try:
+        self.root.protocol("WM_DELETE_WINDOW", lambda: on_close(self))
+    except Exception:                                       # noqa: BLE001
+        pass
+    self.root.after(2500, lambda: poll(self))
+    self.root.after(20000, lambda: auto_backup(self))
+    self.root.after(1500, lambda: offer_tour(self))
+    self.root.after(1200, lambda: update_approvals_button(self))
+
+
+def wrap_refresh_grid(orig):
+    def refresh_grid(self, *a, **k):
+        var = getattr(self, "_pro_filter", None)
+        flt = var.get() if var is not None else FILTERS[0]
+        if flt == FILTERS[0]:
+            return orig(self, *a, **k)
+        saved = self.current_folder
+        self.current_folder = "*"
+        try:
+            res = orig(self, *a, **k)
+        finally:
+            self.current_folder = saved
+        states, watched = all_states(), watching()
+        n = 0
+        for iid in list(self.grid.get_children("")):
+            name = (self.row_map.get(iid) or (None,))[0]
+            if name and matches_filter(name, flt, states, watched):
+                n += 1
+                continue
+            for kid in self.grid.get_children(iid):
+                self.row_map.pop(kid, None)
+            self.row_map.pop(iid, None)
+            self.grid.delete(iid)
+        try:
+            self.grid_title.configure(text=f"COMPONENTS  ·  {flt.upper()}  ·  ALL FOLDERS")
+            self.count_label.configure(text=f"{n} item{'s' if n != 1 else ''}")
+        except Exception:                                       # noqa: BLE001
+            pass
+        return res
+    return refresh_grid
+
+
+def refine_row(self, name, r):
+    st = state_of(name)["state"] if name in E.INDEX.files else IN_WORK
+    if st != IN_WORK:
+        r["status"] = f"{r['status']}  ·  {st}"
+    return r
+
+
+def after_update_properties(self):
+    try:
+        f = self.selected
+        if f and f in E.INDEX.files:
+            st = state_of(f)["state"]
+            if st != IN_WORK:
+                self.p_pill.configure(text=f"{self.p_pill.cget('text')}  ·  {st.upper()}")
+    except Exception:                                   # noqa: BLE001
+        pass
+
+
+def after_update_action_states(self):
+    try:
+        f = self.selected
+        if f and state_of(f)["state"] in LOCKED_STATES and "checkout" in self.btn:
+            self.btn["checkout"].state(["disabled"])
+    except Exception:                                   # noqa: BLE001
+        pass
+
+
+def wrap_grid_menu(orig):
+    def show_grid_menu(self, event):
+        try:
+            iid = self.grid.identify_row(event.y)
+            f = (self.row_map.get(iid) or (None,))[0] if iid and not self.grid.parent(iid) else None
+            items = extra_menu_items(self, f) if f else []
+        except Exception:                                   # noqa: BLE001
+            items = []
+        if not items:
+            return orig(self, event)
+        with _MenuHook(items):
+            return orig(self, event)
+    return show_grid_menu
+
+
+def wrap_up_issue_action(orig):
+    def action_up_issue(self, bump):
+        f = self.selected
+        if f:
+            try:
+                used = where_used(f)
+            except Exception:                               # noqa: BLE001
+                used = {}
+            if used:
+                tk, ttk, mb, fd = _tk()
+                lst = "\n".join("• " + n for n in list(used)[:10]) + ("\n…" if len(used) > 10 else "")
+                if not mb.askyesno("Used in assemblies", f"'{f}' is used in:\n\n{lst}\n\nThose assemblies will "
+                                   "use the new revision. Carry on?", icon="warning", parent=self.root):
+                    return None
+        return orig(self, bump)
+    return action_up_issue
+
+
+def after_update_identity(self):
+    try:
+        mm = self.account_menu
+        mm.add_separator()
+        mm.add_command(label="⇧  Check in all…", command=lambda: ui_check_in_all(self))
+        mm.add_command(label="▦  Gallery", command=lambda: show_gallery(self))
+        mm.add_command(label="✔  Approvals…", command=lambda: show_approvals(self))
+        mm.add_command(label="🧭  Take the tour", command=lambda: start_tour(self, offer_sample=False))
+        mm.add_command(label="📦  Create sample project", command=lambda: ui_sample(self))
+        if E.is_admin():
+            mm.add_command(label="🛡  Backups & integrity…", command=lambda: show_maintenance(self))
+            mm.add_command(label="⚙  Release settings…", command=lambda: release_settings(self))
+    except Exception:                                   # noqa: BLE001
+        pass

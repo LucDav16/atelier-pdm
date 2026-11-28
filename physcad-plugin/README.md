@@ -1,0 +1,103 @@
+# Atelier PDM — PhysCAD plugin (v1.1.0)
+
+A PhysCAD plugin that shows a part's properties (part number, part name,
+description, revision, project) in a right-hand panel, links to your
+Atelier PDM vault, and works the vault: open files, check them out and in,
+and ask Atelier for the next part number.
+
+Built strictly against the official Plugin Guide:
+https://physcad.io/plugin-guide/index.html (apiVersion **1**).
+
+## Files
+
+| File         | What it is                                              |
+| ------------ | ------------------------------------------------------- |
+| `plugin.json`| Manifest: id, name, version, permissions, panel entry.  |
+| `main.js`    | Commands (properties, vault link, bridge requests) and the toolbar button. |
+| `panel.html` | The panel layout (PhysCAD UI kit: `pc-row`, `button.primary`). |
+| `panel.js`   | Panel logic — all event wiring lives here (inline `onclick` does not run in PhysCAD panels). |
+| `icon.svg`   | Toolbar/panel icon.                                     |
+
+## Install (Developer mode)
+
+1. In PhysCAD open **Preferences → Labs** and turn on **Third-party plugins**.
+2. Keep this folder as it is (a plain folder — no zipping needed for development).
+3. In **Preferences → Plugins**, click **Developer: load from folder…** and pick
+   this folder (`physcad-plugin`).
+4. Edit any file and PhysCAD reloads the plugin on save; errors appear under the
+   plugin in Preferences → Plugins.
+
+To distribute later: zip the folder's **contents** (plugin.json at the top level
+of the zip) and rename the file to `atelier-pdm.physcadplugin`, then install with
+**Preferences → Plugins → Install plugin…** (unsigned plugins show a warning).
+
+## Linking to the vault (and why Atelier must be set up)
+
+The plugin is linked to the vault Atelier is set up with — it does not guess:
+
+1. **Link to Atelier…** asks you to pick the vault folder (the one Atelier was
+   set up with, e.g. `C:\Atelier test vault`). The plugin accepts it only if
+   Atelier's status file (`atelier_status.json`) is in it — so the panel works
+   only where Atelier PDM is installed and set up. The link is remembered.
+2. The status file (refreshed by the Atelier app on every vault change) tells
+   the plugin who is signed in, every file's lock and revision, and where the
+   **plugin bridge** lives (`<working folder>\_Atelier\plugin`).
+3. Actions are small JSON requests the plugin writes into the bridge's
+   `requests` folder; the running Atelier app answers in `responses` about
+   once a second. No network, no ports — just files PhysCAD already lets the
+   plugin use (documented `physcad.files.read` / `physcad.files.write`).
+
+If Atelier isn't running, requests time out after ~8 s with "Is the Atelier
+app running on this PC?".
+
+## What works
+
+- **Part properties** — reads the current document with the documented
+  `physcad.model.document()` call (defensively: the guide does not document
+  the return shape, so several common field spellings are checked).
+- **Save to document** button → persists via the documented `physcad.storage`
+  API (see "Not yet wired" for document write-back).
+- **Vault browser** with each file's check-out state
+  (Available / Checked out to you / Out · name).
+- **Open** — asks Atelier to open the selected file: your editable sandbox
+  copy if you have it checked out, otherwise a protected read-only copy
+  (`_ReadOnly`), opened in its CAD program by Atelier itself.
+- **Check Out / Check In / Undo** — through the bridge, exactly as the
+  desktop app's own buttons do (the answer's message is shown as a toast).
+- **Auto part numbering** — navigate the browser into a project's Parts (or
+  Assemblies) folder and click **Next part number** to preview the next
+  number from the vault's numbering scheme, or **Reserve it** to allocate it
+  for real. The number is filled into the Part number field.
+- All commands appear as one Undo step each when they change the model; errors
+  are short and plain, per the guide's rules.
+
+## Not yet wired
+
+- **Writing document properties.** The guide documents **no** way to write a
+  document's properties (the built-ins named are `model.box`, `model.extrude`,
+  `sketch.create`, `cam.*`, …), and inventing an undocumented command name
+  would violate the guide. So "Save to document" stores values in plugin
+  storage only.
+- **Per-document property storage.** `physcad.storage` is per-plugin, not
+  per-document, so saved values are not attached to a specific .physcad
+  document.
+
+## API calls used (all from the guide)
+
+- `physcad.commands.register({ id, title, description, params, async run })`
+- `physcad.commands.run(name, args)`
+- `physcad.ui.addToolbarButton({ command, tip })`
+- `physcad.ui.openPanel(id)` / `physcad.ui.toast(text, kind)`
+- `physcad.model.document()` — reading the document (documented; return shape
+  not specified in the guide)
+- `physcad.storage.get/set` — persistence
+- `physcad.files.read/write/list/pickFolder` — vault files and the bridge
+- `physcad.events.on("documentOpened" | "documentSaved", fn)`
+- `physcad.tx(text)` — translations
+
+## Permissions requested
+
+`model.read` (read the document), `model.write` (so the plugin is ready to
+change the model once document write-back becomes available), `ui` (toolbar
+button and panel), `files` (vault browsing and the request bridge).
+`network` stays empty — the bridge is file-based, so no domains are needed.

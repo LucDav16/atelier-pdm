@@ -364,34 +364,6 @@ def fit(w, h, sw, sh):
     return max(200, min(w, sw - 40)), max(160, min(h, sh - 90))
 
 
-def _hook_dialogs(module):
-    cls = getattr(module, "ThemedDialog", None)
-    if cls is None or getattr(cls, "_finder_fixed", False):
-        return
-    cls._finder_fixed = True
-    orig_init = cls.__init__
-
-    def __init__(self, *a, **k):
-        orig_init(self, *a, **k)
-        try:                                                    # buttons first, so the body can't squash them
-            info = self.buttons.pack_info()
-            self.buttons.pack_forget()
-            self.buttons.pack(side="bottom", fill="x", pady=info.get("pady", 0), before=self.body)
-        except Exception:                                       # noqa: BLE001
-            pass
-    cls.__init__ = __init__
-
-    def geometry(self, new=None):
-        import tkinter as tk
-        if new:
-            m = re.match(r"^(\d+)x(\d+)(.*)$", str(new))
-            if m:
-                w, h = fit(int(m.group(1)), int(m.group(2)), self.winfo_screenwidth(), self.winfo_screenheight())
-                new = f"{w}x{h}{m.group(3)}"
-        return tk.Wm.wm_geometry(self, new)
-    cls.geometry = geometry
-
-
 def install(module):
     global E
     E = module
@@ -400,4 +372,23 @@ def install(module):
     module._finder_installed = True
     module.find_app = find_app
     _hook_cad(module)
-    _hook_dialogs(module)
+
+
+# ThemedDialog fixes (joined to the dialog class in atelier_pdm.py)
+def after_dialog_init(self):
+    try:                                                    # buttons first, so the body can't squash them
+        info = self.buttons.pack_info()
+        self.buttons.pack_forget()
+        self.buttons.pack(side="bottom", fill="x", pady=info.get("pady", 0), before=self.body)
+    except Exception:                                       # noqa: BLE001
+        pass
+
+
+def dialog_geometry(self, new=None):
+    import tkinter as tk
+    if new:
+        m = re.match(r"^(\d+)x(\d+)(.*)$", str(new))
+        if m:
+            w, h = fit(int(m.group(1)), int(m.group(2)), self.winfo_screenwidth(), self.winfo_screenheight())
+            new = f"{w}x{h}{m.group(3)}"
+    return tk.Wm.wm_geometry(self, new)

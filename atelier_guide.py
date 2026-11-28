@@ -31,7 +31,6 @@ import subprocess
 import sys
 import time
 
-VERSION = "2.8.2"
 E = None
 P = None                                                       # atelier_pro
 ORIG = {}
@@ -891,35 +890,6 @@ def _extra_items(app, f):
     return items
 
 
-def _hook_app(m):
-    cls = getattr(m, "AtelierApp", None)
-    if cls is None or getattr(cls, "_atl_guide", False):
-        return
-    cls._atl_guide = True
-    o_ident = getattr(cls, "update_identity", None)
-    if o_ident:
-        def update_identity(self, *a, **k):
-            res = o_ident(self, *a, **k)
-            try:
-                self.account_menu.add_command(label="🧩  Template walkthrough…", command=lambda: template_wizard(self))
-            except Exception:                                   # noqa: BLE001
-                pass
-            return res
-        cls.update_identity = update_identity
-    o_new = getattr(cls, "action_new_from_template", None)
-    if o_new:
-        def action_new_from_template(self, *a, **k):
-            if not list_templates():
-                tk, ttk, mb, fd = _tk()
-                if mb.askyesno("No templates yet", "New Part needs at least one template - a blank starting file "
-                               "for your CAD program.\n\nSet one up now with the template walkthrough?",
-                               parent=self.root):
-                    template_wizard(self)
-                return None
-            return o_new(self, *a, **k)
-        cls.action_new_from_template = action_new_from_template
-
-
 GUIDE_TIPS = [
     ("Roll back", "Makes an earlier saved version the current one. The current version is kept in the history."),
     ("Save as template", "Turns a copy of this part into a template for New Part."),
@@ -934,9 +904,6 @@ def install(module):
         return
     module._guide_installed = True
     P = sys.modules.get("atelier_pro")
-    pol = sys.modules.get("atelier_polish")
-    if pol is not None:
-        pol.VERSION = VERSION                                   # shown under the title in the header
     _fix_settings(module)
     if P is not None:
         P.start_tour = start_tour
@@ -944,10 +911,30 @@ def install(module):
         if "extra" not in ORIG:
             ORIG["extra"] = P.extra_menu_items
         P.extra_menu_items = _extra_items
-    _hook_app(module)
     try:
         import atelier_help_text as H
         have = {k for k, _ in H.TIPS}
         H.TIPS[:0] = [t for t in GUIDE_TIPS if t[0] not in have]
     except ImportError:
         pass
+
+
+# Main-window pieces (joined to the window in atelier_pdm.py)
+def after_update_identity(self):
+    try:
+        self.account_menu.add_command(label="🧩  Template walkthrough…", command=lambda: template_wizard(self))
+    except Exception:                                   # noqa: BLE001
+        pass
+
+
+def wrap_new_from_template(orig):
+    def action_new_from_template(self, *a, **k):
+        if not list_templates():
+            tk, ttk, mb, fd = _tk()
+            if mb.askyesno("No templates yet", "New Part needs at least one template - a blank starting file "
+                           "for your CAD program.\n\nSet one up now with the template walkthrough?",
+                           parent=self.root):
+                template_wizard(self)
+            return None
+        return orig(self, *a, **k)
+    return action_new_from_template

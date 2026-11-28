@@ -1213,10 +1213,10 @@ def known_setup_exts():
     return {os.path.splitext(n)[1].lower() for n in names if os.path.splitext(n)[1]}
 
 
-def install(module):
+def bind(module):
     """CAM files become vault files (indexed, linked by part number, encrypted with the vault); the _CAM data
-    folder is kept out of the parts browser; the main window gets a CAM & Tools button, shows each part's CAM
-    setups and NC programs under it, and right-click / double-click on those open CAM & Tools."""
+    folder is kept out of the parts browser. (The main window's CAM & Tools button, the CAM rows under each part
+    and their right-click / double-click are joined to the window in atelier_pdm.py.)"""
     global E
     E = module
     if getattr(module, "_cam_installed", False):
@@ -1233,62 +1233,6 @@ def install(module):
         module.SKIP_DIRS.add("_Replaced")
     except AttributeError:
         pass
-    app_cls = getattr(module, "AtelierApp", None)
-    if app_cls is None:
-        return
-    _hook_main_window(app_cls)
-
-
-def _hook_main_window(cls):
-    orig_build = getattr(cls, "build_ui", None)
-    if orig_build is not None and not getattr(orig_build, "_cam", False):
-        def build_ui(self, *a, **k):
-            res = orig_build(self, *a, **k)
-            bar = getattr(self, "toolbar", None)
-            if bar is not None:
-                try:
-                    from tkinter import ttk
-                    ttk.Button(bar, text="🛠  CAM & Tools", style="Tool.TButton",
-                               command=lambda: open_window(self)).pack(side="right", padx=(0, 4))
-                except Exception:                          # noqa: BLE001 - never break the main window
-                    pass
-            return res
-        build_ui._cam = True
-        cls.build_ui = build_ui
-
-    orig_grid = getattr(cls, "refresh_grid", None)
-    if orig_grid is not None and not getattr(orig_grid, "_cam", False):
-        def refresh_grid(self, *a, **k):
-            res = orig_grid(self, *a, **k)
-            try:
-                add_cam_rows(self)
-            except Exception:                              # noqa: BLE001
-                pass
-            return res
-        refresh_grid._cam = True
-        cls.refresh_grid = refresh_grid
-
-    orig_dbl = getattr(cls, "on_grid_double_click", None)
-    if orig_dbl is not None and not getattr(orig_dbl, "_cam", False):
-        def on_grid_double_click(self, event):
-            f = cam_file_at(self, event.y)
-            if f:
-                open_window(self, select=f)
-                return "break"
-            return orig_dbl(self, event)
-        on_grid_double_click._cam = True
-        cls.on_grid_double_click = on_grid_double_click
-
-    orig_menu = getattr(cls, "show_grid_menu", None)
-    if orig_menu is not None and not getattr(orig_menu, "_cam", False):
-        def show_grid_menu(self, event):
-            f = cam_file_at(self, event.y)
-            if f:
-                return cam_row_menu(self, f, event)
-            res = orig_menu(self, event)
-            return res
-        show_grid_menu._cam = True
-        cls.show_grid_menu = show_grid_menu
 
 
 def cam_file_at(app, y):
@@ -1358,260 +1302,58 @@ def open_window(ctx, select=None, action=None):
 
 
 # =============================================================================
-# 2.7.2 - wider search for CAM programs (atelier_finder.py)
+# Main-window pieces (joined to the window in atelier_pdm.py)
 # =============================================================================
-try:
-    import atelier_finder as _finder
-
-    def find_cam_exe(app):
-        """Path of a CAM program - see atelier_finder for everywhere it looks."""
-        return _finder.find_app(app)
-
-    def remember_cam_exe(app, path):
-        _finder.remember(app, path)
-
-    _install_271 = install
-
-    def install(module):
-        _install_271(module)
-        _finder.install(module)
-except ImportError:
-    _finder = None
+def after_build_ui(self):
+    bar = getattr(self, "toolbar", None)
+    if bar is not None:
+        try:
+            from tkinter import ttk
+            ttk.Button(bar, text="🛠  CAM & Tools", style="Tool.TButton",
+                       command=lambda: open_window(self)).pack(side="right", padx=(0, 4))
+        except Exception:                          # noqa: BLE001 - never break the main window
+            pass
 
 
-# =============================================================================
-# 2.7.3 - themes, modern controls, themed menus and the theme editor (atelier_themes.py)
-# =============================================================================
-try:
-    import atelier_themes as _themes
-    _install_272 = install
-
-    def install(module):
-        _install_272(module)
-        _themes.install(module)
-except ImportError:
-    _themes = None
+def after_refresh_grid(self):
+    try:
+        add_cam_rows(self)
+    except Exception:                              # noqa: BLE001
+        pass
 
 
-# =============================================================================
-# 2.7.4 - your own part-numbering scheme (atelier_numbering.py)
-# =============================================================================
-try:
-    import atelier_numbering as _numbering
-    _install_273 = install
+def wrap_double_click(orig):
+    def on_grid_double_click(self, event):
+        f = cam_file_at(self, event.y)
+        if f:
+            open_window(self, select=f)
+            return "break"
+        return orig(self, event)
+    return on_grid_double_click
 
-    def install(module):
-        _install_273(module)
-        _numbering.install(module)
-except ImportError:
-    _numbering = None
+
+def wrap_grid_menu(orig):
+    def show_grid_menu(self, event):
+        f = cam_file_at(self, event.y)
+        if f:
+            return cam_row_menu(self, f, event)
+        res = orig(self, event)
+        return res
+    return show_grid_menu
 
 
 # =============================================================================
-# 2.7.5 - 3D preview: no grid, more detail, better lighting (atelier_viewer.py)
+# Switching the features on
 # =============================================================================
-try:
-    import atelier_viewer as _viewer
-    _install_274 = install
-
-    def install(module):
-        _install_274(module)
-        _viewer.install(module)
-except ImportError:
-    _viewer = None
+FEATURE_MODULES = ("atelier_finder", "atelier_themes", "atelier_numbering", "atelier_viewer", "atelier_ux",
+                   "atelier_pro", "atelier_polish", "atelier_guide", "atelier_flow", "atelier_access",
+                   "atelier_states", "atelier_v29", "atelier_layout", "atelier_v210")
 
 
-# =============================================================================
-# 2.7.6 - Vault logo, dark title bars, Help, hover tips, drag and drop from File Explorer (atelier_ux.py)
-# =============================================================================
-try:
-    import atelier_ux as _ux
-    _install_275 = install
-
-    def install(module):
-        _install_275(module)
-        _ux.install(module)
-except ImportError:
-    _ux = None
-
-
-# =============================================================================
-# 2.8.0 - release control, where used & BOM, safety nets, backups, filters & gallery, tour (atelier_pro.py)
-# =============================================================================
-try:
-    import atelier_pro as _pro
-    _install_276 = install
-
-    def install(module):
-        _install_276(module)
-        _pro.install(module)
-except ImportError:
-    _pro = None
-
-
-# =============================================================================
-# 2.8.1 - logo, card outlines, Standard Parts Library, panel opens with CAD and starts docked (atelier_polish.py)
-# =============================================================================
-try:
-    import atelier_polish as _polish
-    _install_280 = install
-
-    def install(module):
-        _install_280(module)
-        _polish.install(module)
-except ImportError:
-    _polish = None
-
-
-# =============================================================================
-# 2.8.2 - tour rebuilt, template walkthrough, roll back, settings fix (atelier_guide.py)
-# =============================================================================
-try:
-    import atelier_guide as _guide
-    _install_281 = install
-
-    def install(module):
-        _install_281(module)
-        _guide.install(module)
-except ImportError:
-    _guide = None
-
-
-# =============================================================================
-# 2.8.3 - release workflow, read-only open, error messages (atelier_flow.py)
-# =============================================================================
-try:
-    import atelier_flow as _flow
-    _install_282 = install
-
-    def install(module):
-        _install_282(module)
-        _flow.install(module)
-except ImportError:
-    _flow = None
-
-
-# =============================================================================
-# 2.8.4 - built-in admin, sign-in modes, Design Files, export summary, dialog layout (atelier_access.py)
-# =============================================================================
-try:
-    import atelier_access as _access
-    _install_283 = install
-
-    def install(module):
-        _install_283(module)
-        _access.install(module)
-except ImportError:
-    _access = None
-
-
-# =============================================================================
-# 2.8.5 - row alignment, On hold / For quotation only, PDF watermark (atelier_states.py)
-# =============================================================================
-try:
-    import atelier_states as _states
-    _install_284 = install
-
-    def install(module):
-        _install_284(module)
-        _states.install(module)
-except ImportError:
-    _states = None
-
-
-# =============================================================================
-# 2.9.0 - windows fit, assemblies follow renames, drawings follow parts, server mode, plugin bridge (atelier_v29.py)
-# =============================================================================
-try:
-    import atelier_v29 as _v29
-    _install_before_290 = install
-
-    def install(module):
-        _install_before_290(module)
-        _v29.install(module)
-except ImportError:
-    _v29 = None
-
-
-# =============================================================================
-# 2.9.1 - pane layout, placeholder spacing, state button, panel edges (atelier_fix291.py)
-# =============================================================================
-try:
-    import atelier_fix291 as _fix291
-    _install_before_291 = install
-
-    def install(module):
-        _install_before_291(module)
-        _fix291.install(module)
-except ImportError:
-    _fix291 = None
-
-
-# =============================================================================
-# 2.9.2 - companion panel edges: no teal frame, no flashing (atelier_fix292.py)
-# =============================================================================
-try:
-    import atelier_fix292 as _fix292
-    _install_before_292 = install
-
-    def install(module):
-        _install_before_292(module)
-        _fix292.install(module)
-except ImportError:
-    _fix292 = None
-
-
-# =============================================================================
-# 2.9.3 - companion panel fixes (atelier_fix293.py)
-# =============================================================================
-try:
-    import atelier_fix293 as _fix293
-    _install_before_293 = install
-
-    def install(module):
-        _install_before_293(module)
-        _fix293.install(module)
-except ImportError:
-    _fix293 = None
-
-
-# =============================================================================
-# 2.9.4 - companion panel (atelier_fix294.py)
-# =============================================================================
-try:
-    import atelier_fix294 as _fix294
-    _install_before_294 = install
-
-    def install(module):
-        _install_before_294(module)
-        _fix294.install(module)
-except ImportError:
-    _fix294 = None
-
-
-# =============================================================================
-# 2.9.5 - companion panel (atelier_fix295.py)
-# =============================================================================
-try:
-    import atelier_fix295 as _fix295
-    _install_before_295 = install
-
-    def install(module):
-        _install_before_295(module)
-        _fix295.install(module)
-except ImportError:
-    _fix295 = None
-
-
-# =============================================================================
-# 2.10.0 - automatic STEP/STL, project versions, shared libraries, simplified panel (atelier_v210.py)
-# =============================================================================
-try:
-    import atelier_v210 as _v210
-    _install_before_210 = install
-
-    def install(module):
-        _install_before_210(module)
-        _v210.install(module)
-except ImportError:
-    _v210 = None
+def install(module):
+    """Binds CAM and each feature module to the engine, once, in the order they were added. A module's own
+    install() sets up its state; how the features are joined to the main window is in atelier_pdm.py."""
+    bind(module)
+    import importlib
+    for name in FEATURE_MODULES:
+        importlib.import_module(name).install(module)

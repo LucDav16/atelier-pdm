@@ -29,7 +29,7 @@ import sys
 import time
 import traceback
 
-VERSION = "2.8.5"
+from atelier_version import VERSION
 E = None
 FL = None
 ORIG = {}
@@ -108,34 +108,6 @@ def fix_rows(app):
             walk(iid)
     walk("")
     return fixed
-
-
-def _hook_rows(m):
-    cls = getattr(m, "AtelierApp", None)
-    if cls is None or getattr(cls, "_atl_states", False):
-        return
-    cls._atl_states = True
-    o_grid = cls.refresh_grid
-
-    def refresh_grid(self, *a, **k):
-        res = o_grid(self, *a, **k)
-        try:
-            fix_rows(self)
-        except Exception:                                       # noqa: BLE001
-            log_error("row alignment")
-        return res
-    cls.refresh_grid = refresh_grid
-    o_ident = getattr(cls, "update_identity", None)
-    if o_ident:
-        def update_identity(self, *a, **k):
-            res = o_ident(self, *a, **k)
-            try:
-                if E.is_admin():
-                    self.account_menu.add_command(label="⎙  PDF watermark…", command=lambda: watermark_dialog(self))
-            except Exception:                                   # noqa: BLE001
-                pass
-            return res
-        cls.update_identity = update_identity
 
 
 # =============================================================================
@@ -462,10 +434,6 @@ def install(module):
     if getattr(module, "_states_installed", False):
         return
     module._states_installed = True
-    for n in ("atelier_polish", "atelier_guide", "atelier_flow", "atelier_access"):
-        mm = sys.modules.get(n)
-        if mm is not None:
-            mm.VERSION = VERSION
     FL = sys.modules.get("atelier_flow")
     P = sys.modules.get("atelier_pro")
     G = sys.modules.get("atelier_guide")
@@ -488,5 +456,20 @@ def install(module):
     elif P is not None:
         ORIG["extra"] = P.extra_menu_items
         P.extra_menu_items = _extra
-    _hook_rows(module)
     _help()
+
+
+# Main-window pieces (joined to the window in atelier_pdm.py)
+def after_refresh_grid(self):
+    try:
+        fix_rows(self)
+    except Exception:                                       # noqa: BLE001
+        log_error("row alignment")
+
+
+def after_update_identity(self):
+    try:
+        if E.is_admin():
+            self.account_menu.add_command(label="⎙  PDF watermark…", command=lambda: watermark_dialog(self))
+    except Exception:                                   # noqa: BLE001
+        pass

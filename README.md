@@ -30,10 +30,11 @@ The installer appears in `Output\`. Or on GitHub: **Actions › Build installer 
 ## How the code is organised
 | File / folder | What it is |
 |---|---|
-| `atelier_pdm.py` | The main program: vault, database, numbering, check-out / check-in, main window |
-| `atelier_panel.py` | The companion panel docked beside SolidCraft / PhysCAD |
-| `atelier_cam.py` | CAM & Tools - and the loader: at the end of this file each feature module below is installed in turn |
-| `atelier_*.py` | Feature modules layered on top (themes, numbering, workflow, server mode, panel fixes, …) - they wrap functions in `atelier_pdm` / `atelier_panel` |
+| `atelier_version.py` | The version number - the one place it is set |
+| `atelier_pdm.py` | The main program: vault, database, numbering, check-out / check-in, main window - and, at the end, the *Features* block that joins the feature modules to the window |
+| `atelier_panel.py` | The companion panel docked beside SolidCraft / PhysCAD (including its translucent background, compact buttons and Explorer-style vault browser) |
+| `atelier_cam.py` | CAM & Tools - and `install()`, which switches each feature module on in turn |
+| `atelier_*.py` | Feature modules (themes, numbering, release workflow, server mode, window layout, …). They are plain libraries: `atelier_pdm.py` joins them to the window once, when it loads, and nothing patches the program while it runs |
 | `atelier_launcher.py` | What the installed `Atelier PDM.exe` runs |
 | `atelier_help_text.py` | The in-app Help and the PDF manual's content |
 | `atelier.spec`, `installer.iss`, `build.bat`, `*.ico` | PyInstaller and Inno Setup build |

@@ -21,7 +21,6 @@ back to the normal look, so a drawing problem can never stop the program working
 """
 import base64
 import json
-import os
 import struct
 import zlib
 
@@ -137,6 +136,16 @@ BUILT_IN = {
                                  sel_bg="#0d4d68", sel_fg="#ffffff", btn_bg="#26262c",
                                  success="#55e38d", warning="#ffd34d", danger="#ff6f6f"),
     "Graphite": derive("#1b1c1f", "#232428", "#e4e4e7", "#7aa2f7", "#151618"),
+    "Onyx": derive("#131316", "#1b1b1f", "#e9e7e2", "#d9a441", "#0d0d0f"),
+    "Deep Blueprint": derive("#0f1a2a", "#152238", "#dce4ee", "#6d9cc9", "#0a1420"),
+    "Verdigris": derive("#14171a", "#1c2124", "#dfe5e0", "#63b995", "#101312"),
+    "Steel": derive("#1a1d21", "#232830", "#e0e4ea", "#93a9c4", "#14171b"),
+    "Titanium Light": derive("#d7dade", "#e3e5e9", "#24272c", "#2f6398", "#2b2f36",
+                             entry_bg="#dadde1", row_alt="#dcdfe3", btn_bg="#d5d8dc",
+                             sel_bg="#c5d3e6", toolbar_bg="#dcdfe3", border="#c2c6cc"),
+    "Espresso Light": derive("#dcd7cf", "#e7e2da", "#2a2724", "#8a6234", "#33302b",
+                             entry_bg="#e0dbd2", row_alt="#e0dbd2", btn_bg="#d8d3ca",
+                             sel_bg="#d4cab8", toolbar_bg="#e0dbd2", border="#c6c0b6"),
     "Classic CAD Cyan": derive("#0c1e23", "#11292f", "#d5e5e7", "#3cc6b6", "#08171b",
                                sel_bg="#14504a", success="#9fd55f"),
     "Nordic Light": derive("#cfd5dd", "#dce0e6", "#1c2430", "#2a63c4", "#2a3340",
@@ -279,7 +288,8 @@ def _photo(root, png):
 # Modern ttk controls
 # =============================================================================
 BUTTON_STYLES = ("TButton", "Accent.TButton", "Success.TButton", "Danger.TButton", "Small.TButton",
-                 "Tool.TButton", "ToolAccent.TButton", "ToolSuccess.TButton", "HeaderTool.TButton")
+                 "Tool.TButton", "ToolAccent.TButton", "ToolSuccess.TButton", "HeaderTool.TButton",
+                 "Icon.TButton")
 FLAT_STYLES = ("Tool.TButton", "ToolAccent.TButton", "ToolSuccess.TButton", "HeaderTool.TButton",
                "Tool.TMenubutton", "Account.TMenubutton")
 MENUBUTTON_STYLES = ("TMenubutton", "Tool.TMenubutton", "Account.TMenubutton")
@@ -456,6 +466,45 @@ def modernise(root, s, t, S):
     TIMING["last_ms"] = (_t.perf_counter() - t0) * 1000
 
 
+# =============================================================================
+# Rounded window corners (Windows 11)
+# =============================================================================
+_DWMWA_CORNER = 33                 # DWMWA_WINDOW_CORNER_PREFERENCE
+_DWMWCP_ROUND = 2                  # the standard Windows 11 window rounding
+
+
+def round_window(win):
+    """Ask Windows 11 to round this window's corners. Nothing happens on Windows 10, and
+    Windows itself un-rounds maximised / full-screen windows, so no state tracking is needed."""
+    if win is None:
+        return
+    try:
+        import sys as _sys
+        if _sys.platform != "win32":
+            return
+        import ctypes
+        hwnd = ctypes.windll.user32.GetParent(win.winfo_id()) or win.winfo_id()
+        pref = ctypes.c_int(_DWMWCP_ROUND)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, _DWMWA_CORNER,
+                                                   ctypes.byref(pref), ctypes.sizeof(pref))
+    except Exception:                                          # noqa: BLE001
+        pass                                                   # purely cosmetic - never fail
+
+
+def _hook_windows(module):
+    """Rounded corners on every themed dialog (the main window comes through style_ttk)."""
+    dlg = getattr(module, "ThemedDialog", None)
+    if dlg is None or getattr(dlg, "_themes_rounded", False):
+        return
+    orig_show = dlg.show
+
+    def show(self):
+        round_window(self)
+        return orig_show(self)
+    dlg.show = show
+    dlg._themes_rounded = True
+
+
 def _hook_style(module):
     orig = getattr(module, "style_ttk", None)
     if orig is None or getattr(orig, "_themes", False):
@@ -464,6 +513,10 @@ def _hook_style(module):
 
     def style_ttk(root, s, t, S):
         res = orig(root, s, t, S)
+        try:
+            round_window(root)                                 # the window itself (main window, sign-in)
+        except Exception:                                      # noqa: BLE001
+            pass
         try:
             modernise(root, s, t, S)
         except Exception:                                      # noqa: BLE001
@@ -948,25 +1001,6 @@ def theme_editor(app):
         app.apply_theme()
 
 
-def _hook_main(module):
-    cls = getattr(module, "AtelierApp", None)
-    orig = getattr(cls, "update_identity", None) if cls else None
-    if orig is None or getattr(orig, "_themes", False):
-        return
-
-    def update_identity(self, *a, **k):
-        res = orig(self, *a, **k)
-        try:
-            m = self.account_menu
-            m.add_separator()
-            m.add_command(label="🎨  Theme editor…", command=lambda: theme_editor(self))
-        except Exception:                                      # noqa: BLE001
-            pass
-        return res
-    update_identity._themes = True
-    cls.update_identity = update_identity
-
-
 def install(module):
     global E
     E = module
@@ -976,8 +1010,18 @@ def install(module):
     module.atelier_themes = __import__(__name__)
     apply_palettes(module)
     _hook_style(module)
-    _hook_main(module)
+    _hook_windows(module)
     try:
         _hook_menus()
     except Exception:                                          # noqa: BLE001
+        pass
+
+
+# Account menu entry (joined to the window in atelier_pdm.py)
+def after_update_identity(self):
+    try:
+        m = self.account_menu
+        m.add_separator()
+        m.add_command(label="🎨  Theme editor…", command=lambda: theme_editor(self))
+    except Exception:                                      # noqa: BLE001
         pass

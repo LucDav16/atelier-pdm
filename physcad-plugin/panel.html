@@ -1,0 +1,76 @@
+<style>
+  #gearWrap { position: relative; }
+  #gearMenu { position: absolute; right: 0; top: 100%; z-index: 20; min-width: 160px;
+              background: var(--pc-bg, #23252b); border: 1px solid rgba(128,128,128,.4);
+              border-radius: 8px; padding: 4px; box-shadow: 0 6px 18px rgba(0,0,0,.4); }
+  #gearMenu div { padding: 6px 10px; border-radius: 5px; cursor: pointer; white-space: nowrap; }
+  #gearMenu div:hover { background: rgba(128,128,128,.25); }
+  .actions button { white-space: nowrap; }
+  .grp { cursor: pointer; padding: 3px 4px; border-radius: 4px; display: flex;
+         justify-content: space-between; gap: 6px; align-items: center; }
+  .grp:hover { background: rgba(128,128,128,.18); }
+  .kid { padding: 3px 4px 3px 22px; border-radius: 4px; cursor: pointer; display: flex;
+         justify-content: space-between; gap: 6px; align-items: center; }
+  .kid:hover { background: rgba(128,128,128,.18); }
+  .step { display: flex; gap: 8px; margin: 6px 0; align-items: baseline; }
+  .stepnum { font-weight: 600; }
+</style>
+
+<div class="actions" style="justify-content:space-between;align-items:center">
+  <b>Atelier PDM</b>
+  <span id="gearWrap">
+    <button id="gear" title="Settings">⚙</button>
+    <div id="gearMenu" style="display:none">
+      <div id="mRefresh">Refresh</div>
+      <div id="mOpenApp">Open Atelier</div>
+      <div id="mRelink">Change vault…</div>
+      <div id="mUnlink">Unlink this vault</div>
+    </div>
+  </span>
+</div>
+
+<pc-row label="Part number"><input id="partNumber" type="text"></pc-row>
+<pc-row label="Part name"><input id="partName" type="text"></pc-row>
+<pc-row label="Description"><input id="description" type="text"></pc-row>
+<pc-row label="Revision"><input id="revision" type="text"></pc-row>
+<pc-row label="Project"><input id="project" type="text"></pc-row>
+
+<div class="actions">
+  <button class="primary" id="reload">Reload</button>
+  <button class="primary" id="save">Save to document</button>
+</div>
+
+<p class="note" id="status"></p>
+
+<div id="wizard">
+  <p style="margin:8px 0 2px"><b>Set up the vault panel</b></p>
+  <div class="step"><span class="stepnum">1.</span><span>Install and set up <b>Atelier PDM</b> on this PC.</span></div>
+  <div class="step"><span class="stepnum">2.</span><span>Link this panel to your vault folder.</span></div>
+  <div class="step"><span class="stepnum">3.</span><span>Keep Atelier running — it does the opening, check-outs and check-ins.</span></div>
+  <div class="actions">
+    <button class="primary" id="wizardLink">Link to Atelier…</button>
+  </div>
+</div>
+
+<div id="vaultSection" style="display:none">
+  <div class="grp" id="vaultHead" style="cursor:default">
+    <b>Vault</b>
+  </div>
+  <p class="note" id="vaultPath"></p>
+  <div id="vaultList"></div>
+  <p class="note" id="fileNote"></p>
+  <div class="actions">
+    <button id="openFile">Open</button>
+    <button id="checkOut">Check out</button>
+    <button id="checkIn">Check in</button>
+    <button id="undoCO">Undo</button>
+  </div>
+  <div class="actions">
+    <button id="peekNum">Next part number</button>
+    <button id="reserveNum">Reserve it</button>
+  </div>
+  <p class="note" id="folderNote"></p>
+  <p class="note" id="vaultNote"></p>
+</div>
+
+<script src="panel.js"></script>

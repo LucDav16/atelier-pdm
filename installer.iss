@@ -1,6 +1,9 @@
 ; Inno Setup script for Atelier PDM - run build.bat rather than this directly.
 #define AppName "Atelier PDM"
-#define AppVersion "2.10.0"
+; The version normally comes from atelier_version.py (build.bat and the GitHub build pass /DAppVersion=...).
+#ifndef AppVersion
+  #define AppVersion "2.9.5"
+#endif
 #define AppExe "Atelier PDM.exe"
 #ifndef DistDir
   #define DistDir "dist\Atelier PDM"

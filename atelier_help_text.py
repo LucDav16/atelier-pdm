@@ -1,6 +1,6 @@
 """
-Atelier PDM - help and manual content (atelier_help_text.py)  2.9.5
-===================================================================
+Atelier PDM - help and manual content (atelier_help_text.py)
+======================================================
 One source for the Help window (F1) and the PDF manual. Each chapter is a list of blocks:
     ("h", "Section")   heading        ("p", "Text")     paragraph      ("b", "Text")   bullet
     ("n", "Text")      numbered step  ("note", "Text")  note box       ("warn", "Text") important box
@@ -8,7 +8,7 @@ One source for the Help window (F1) and the PDF manual. Each chapter is a list o
 Inside text, **bold** and `code` are recognised.
 """
 
-VERSION = "2.9.5"
+from atelier_version import VERSION          # noqa: F401  (read by the manual builder)
 # This file already contains everything earlier updates used to add to Help when Atelier starts.
 _atl_access = _atl_states = _atl_layout = True
 
@@ -72,7 +72,7 @@ CHAPTERS = [
 ("The main window", [
  ("t", [["Area", "What it's for"],
         ["Header", "Search (Ctrl+F) across names, part numbers, descriptions and CAD program; the **Show** filter beside it; the theme list; your account menu."],
-        ["Toolbar", "New Project, New Part, Add Files, Check Out, Check In, Undo Check-Out, Open in CAD, revisions, History, Export STEP & PDF; on the right Gallery, Approvals, Help, CAM & Tools, Administration, Folders."],
+        ["Toolbar", "New Project, New Part, Add Files, Check Out, Check In, Undo, Open, revisions (Rev +01 / Rev A→B), History, Export; on the right Gallery, Approvals, Help, CAM & Tools, Administration, Folders."],
         ["Folders", "The vault's folders. Right-click for New Project, New Part Here, New Subfolder, Number Un-numbered Files."],
         ["Files", "Part number, name, CAD program, file name, revision, **Status** (who has it), **State** (where it is in the workflow), folder and date. Ctrl- or Shift-click to select several. Right-click for everything you can do."],
         ["Preview and properties", "A 3D preview (drag to orbit, scroll to zoom, double-click to reset) and the file's details, with **STATE** and **Change state ▾**."],
@@ -122,8 +122,11 @@ CHAPTERS = [
  ("p", "**Undo Check-Out** releases the lock without changing the vault (your copy goes to `_Discarded`). **Check in all…** (account menu) checks in everything you've changed. Closing Atelier with files checked out asks what to do."),
  ("h", "Revisions, history and roll back"),
  ("b", "**Minor** A-01 → A-02, **Major** A-02 → B-01. Up-issuing a part used in assemblies lists them first."),
+ ("b", "The revision **style** is up to you: **Administration › Revisions** offers letter-number (A-01), numbers only (1, 2, 3) or letters only (A, B, C). The same window can turn revisions off altogether (the Rev buttons disappear) and set how project folders are revised."),
+ ("b", "**Project revisions**: each top-level project folder can carry its own revision (shown in the folder tree, in Project history… and in the PhysCAD panel). In **Administration › Revisions** you can have every check-in under a project up-issue it automatically, and save a version of the project automatically on a major revision."),
  ("b", "**History** lists every event and saved version; **Restore to Sandbox** brings an old version into your checked-out copy."),
  ("b", "Right-click › **Roll back…** makes an earlier version current again for everyone. The version it replaces is kept, so a roll back can be undone. The file must be checked in and in a state that allows changes."),
+ ("b", "**Project versions**: right-click a project folder in the FOLDERS tree > **Project history...** to save, restore and delete whole-folder versions. That window also holds the tickbox *Keep a version of each project folder on every check-in* (administrators can change it)."),
  ("h", "Name, number, description"),
  ("p", "Edit them under Properties and click **Save properties**. Changing the part name offers to rename the file; the number is kept, and assemblies and drawings that use it are updated."),
  ("h", "Export STEP & PDF"),
@@ -196,6 +199,7 @@ CHAPTERS = [
  ("b", "**Translucency** - Off, Light, Medium or Strong: while the panel is out, the background between the cards becomes frosted glass, like SolidCraft's translucent menus. Cards, buttons and text stay solid. A click on a see-through gap goes to the program behind."),
  ("h", "SolidCraft plugin"),
  ("p", "Atelier can answer requests from an Atelier plugin inside SolidCraft (Status, Check out, Check in, Undo check-out, Save to vault): the plugin writes a request into `C:\\Design Files\\_Atelier\\plugin\\requests` and Atelier - the main window or a panel - answers in `...\\responses`. A starting-point plugin project is in the source code's `plugin` folder; SolidCraft's plugin interface is still experimental, so it needs finishing against SolidCraft's plugin documentation before use. Until then, the docked panel does the same jobs."),
+ ("p", "The **PhysCAD plugin** (source: the `physcad-plugin` folder) uses the same bridge. A setup wizard walks you through linking it the first time (it only accepts a folder holding Atelier's status file, so it works only where Atelier PDM is set up). It can open files (your edit copy or a read-only one), check them out and in, undo, ask Atelier for the next part number, show each project's revision, and bring the Atelier window to the front. Once linked, the ⚙ menu in the panel holds Refresh, Open Atelier, Change vault and Unlink."),
 ]),
 ("CAM & Tools", [
  ("p", "Open it from the toolbar, a CAM file under a part, a panel's ≡ menu, or the **Atelier CAM & Tools** shortcut. Every list has a right-click menu."),
@@ -222,7 +226,7 @@ CHAPTERS = [
  ("warn", "If both the passphrase and the recovery code are lost, encrypted files can't be opened by anyone."),
 ]),
 ("Themes", [
- ("p", "Choose a theme from the header list (Engineering Slate, High-Contrast Dark, Graphite, Classic CAD Cyan, Nordic Light, Drafting Paper / Cream, Soft Light). Account menu › **Theme editor…** makes your own from five colours, with export and import. **Rounded controls** off gives plain controls if a PC feels slow."),
+ ("p", "Choose a theme from the header list (Engineering Slate, High-Contrast Dark, Graphite, Onyx, Deep Blueprint, Verdigris, Steel, Titanium Light, Espresso Light, Classic CAD Cyan, Nordic Light, Drafting Paper / Cream, Soft Light). Account menu › **Theme editor…** makes your own from five colours, with export and import. **Rounded controls** off gives plain controls if a PC feels slow."),
 ]),
 ("Getting started", [
  ("b", "**Tour**: account menu › **Take the tour** - a highlight and a short note move round the window (Next / Back / Skip, or Enter, arrows, Esc)."),

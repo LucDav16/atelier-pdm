@@ -1,6 +1,6 @@
 """
-Atelier PDM 2.9.1 (atelier_fix291.py)
-=====================================
+Atelier PDM - main-window layout (atelier_layout.py)
+====================================================
 
 * Main window: the Folders and Files panes can no longer be squeezed to nothing (the window opened showing only
   Preview and Properties). Pane widths are checked when the window opens and whenever it's resized, and put back
@@ -8,16 +8,12 @@ Atelier PDM 2.9.1 (atelier_fix291.py)
 * Preview placeholder: logo, name and text are spaced from the real font sizes, so the lines no longer overlap
   (main window and panels).
 * Change state ▾ button drawn in the theme's colours.
-* Companion panel: the coloured frame round the panel (its resize edges in Overlay mode) is invisible - the edges
-  still resize the panel, and the cursor still changes over them.
 """
-import base64
 import os
-import sys
 import time
 import traceback
 
-VERSION = "2.9.1"
+from atelier_version import VERSION
 E = None
 ORIG = {}
 RESIZE_CURSORS = {"sb_h_double_arrow", "sb_v_double_arrow", "size_we", "size_ns", "size_nw_se", "size_ne_sw",
@@ -202,134 +198,198 @@ def _wrap_style():
 # =============================================================================
 # 4. Panel: hide the coloured resize edges
 # =============================================================================
-def quiet_edges(root):
-    """Makes resize edges the same colour as what's behind them. Returns how many were changed."""
-    n = 0
+# =============================================================================
+# 5. Toolbar that wraps (no more crushed or truncated buttons)
+# =============================================================================
+def _visual_order(bar):
+    """The toolbar's widgets in left-to-right order: the ones packed left in pack order,
+    then the ones packed right in reverse pack order."""
+    left, right = [], []
+    for w in bar.winfo_children():
+        try:
+            side = str(w.pack_info().get("side", "left"))
+        except Exception:                                       # noqa: BLE001 - already gridded/placed
+            continue
+        (right if side == "right" else left).append(w)
+    return left + right[::-1]
+
+
+def _flow_layout(bar, order, padx, pady, gap):
+    """Places the toolbar's widgets left to right, wrapping onto a new row when the
+    window is too narrow. Nothing is ever crushed to a sliver or cut off."""
+    W = bar.winfo_width() - padx * 2
+    if W < 80 or not order:
+        return False
     try:
-        if int(float(root.cget("highlightthickness") or 0)):
-            root.configure(highlightthickness=0)
-            n += 1
+        # skip when nothing that matters changed (the height we set fires <Configure> again)
+        sig = (W, sum(w.winfo_reqwidth() + gap for w in order))
+        if getattr(bar, "_flow_sig", None) == sig:
+            return True
+        bar._flow_sig = sig
+        maxh = max(w.winfo_reqheight() for w in order)
+        x = y = 0
+        rowh = 0
+        for w in order:
+            ww, wh = w.winfo_reqwidth(), w.winfo_reqheight()
+            if x and x + ww > W:
+                x = 0
+                y += rowh + gap
+                rowh = 0
+            sep = w.winfo_class() == "TSeparator"
+            w.place(in_=bar, x=x + padx, y=y + pady,
+                    height=maxh if sep else wh, anchor="nw")
+            x += ww + gap
+            rowh = max(rowh, wh)
+        bar.configure(height=y + rowh + pady * 2)
+        return True
     except Exception:                                           # noqa: BLE001
-        pass
-    stack = [root]
-    while stack:
-        w = stack.pop()
-        try:
-            kids = w.winfo_children()
-        except Exception:                                       # noqa: BLE001
-            kids = []
-        stack.extend(kids)
-        if w is root:
-            continue
-        try:
-            cls = w.winfo_class()
-            if cls not in ("Frame", "Canvas", "Label", "Toplevel"):
-                continue
-            if cls == "Toplevel":
-                if int(float(w.cget("highlightthickness") or 0)):
-                    w.configure(highlightthickness=0)
-                    n += 1
-                continue
-            if str(w.cget("cursor")) not in RESIZE_CURSORS:
-                continue
-            behind = w.master.cget("bg") if hasattr(w.master, "cget") else None
-            if cls == "Frame" and str(w.master.winfo_class()) == "Toplevel" or not behind:
-                behind = getattr(_PANEL, "bg", None) or behind
-            if behind and str(w.cget("bg")) != str(behind):
-                w.configure(bg=behind)
-                n += 1
-            if int(float(w.cget("highlightthickness") or 0)):
-                w.configure(highlightthickness=0)
-                n += 1
-        except Exception:                                       # noqa: BLE001
-            continue
-    return n
+        log_error("toolbar flow")
+        return False
 
 
-class _Panel:
-    bg = None
-
-
-_PANEL = _Panel()
-
-
-def _hook_mainloop():
-    import tkinter as tk
-    if getattr(tk.Misc.mainloop, "_atl_291", False):
+def flow_toolbar(app):
+    """Switches the main toolbar from pack to a wrapping flow layout, live on resize."""
+    bar = getattr(app, "toolbar", None)
+    if bar is None or getattr(bar, "_atl_flow", False):
         return
-    orig = tk.Misc.mainloop
+    try:
+        order = _visual_order(bar)
+        if len(order) < 3:
+            return
+        bar._atl_flow = order
+        import re as _re
+        pad = [int(v) for v in _re.findall(r"-?\d+", str(bar.cget("padding")))] or [0, 0]
+        padx = pad[0] if pad else 0
+        pady = pad[1] if len(pad) > 1 else (pad[0] if pad else 0)
+        gap = max(2, app.S(4))
 
-    def mainloop(self, n=0):
-        if "atelier_panel" in sys.modules and isinstance(self, tk.Tk):
-            def tick():
+        def run(_e=None):
+            if not bar.winfo_exists():
+                return
+            job["id"] = None
+            _flow_layout(bar, bar._atl_flow, padx, pady, gap)
+
+        job = {"id": None}
+
+        def later(_e=None):
+            if job["id"] is not None:
                 try:
-                    try:
-                        _PANEL.bg = getattr(sys.modules["atelier_panel"], "PANEL_BG", None)
-                    except Exception:                           # noqa: BLE001
-                        pass
-                    quiet_edges(self)
-                    self.after(1000, tick)
-                except Exception:                               # noqa: BLE001
+                    bar.after_cancel(job["id"])
+                except Exception:                           # noqa: BLE001
                     pass
-            self.after(400, tick)
-        return orig(self, n)
-    mainloop._atl_291 = True
-    tk.Misc.mainloop = mainloop
+            job["id"] = bar.after(60, run)
+        bar.bind("<Configure>", later, add="+")
+        bar.after_idle(run)
+        bar.after(300, run)
+    except Exception:                                           # noqa: BLE001
+        log_error("toolbar flow install")
+
+
+# =============================================================================
+# 6. Rounded corners on the body cards
+# =============================================================================
+def round_cards(app):
+    """Visually rounds the corners of the main window's cards (Folders, Components,
+    Preview, Properties): a small canvas in each corner paints the colour behind the
+    card over the corner, in the shape of a quarter circle."""
+    import tkinter as tk
+    frames = getattr(app, "_card_frames", None) or []
+    if not frames:
+        return
+    t = app.t
+    behind = t["bg"]
+    r = max(6, app.S(12))
+    for frame in frames:
+        try:
+            if not frame.winfo_exists():
+                continue
+            fill = t["panel_bg"]
+            # place() anchors to the frame's content box (inside its padding), so each
+            # canvas is shifted by the padding to reach the card's true corner.
+            import re as _re
+            pd = [int(v) for v in _re.findall(r"-?\d+", str(frame.cget("padding")))] or [0]
+            px_ = pd[0] if pd else 0
+            py_ = pd[1] if len(pd) > 1 else px_
+            # (relx, rely, x-offset, y-offset, arc bbox, arc start): the canvas sits on the
+            # card's corner, painted in the colour *behind* the card; the quarter-disc whose
+            # centre is the canvas's inner corner is painted in the card colour, so the
+            # sliver left over forms the round corner.
+            specs = ((0.0, 0.0, -px_, -py_, (0, 0, 2 * r, 2 * r), 90, "nw"),
+                     (1.0, 0.0, px_, -py_, (-r, 0, r, 2 * r), 0, "ne"),
+                     (0.0, 1.0, -px_, py_, (0, -r, 2 * r, r), 180, "sw"),
+                     (1.0, 1.0, px_, py_, (-r, -r, r, r), 270, "se"))
+            olds = getattr(frame, "_corner_canvases", [])
+            for c in olds:
+                try:
+                    c.destroy()
+                except Exception:                           # noqa: BLE001
+                    pass
+            made = []
+            for relx, rely, ox, oy, box, start, anchor in specs:
+                cv = tk.Canvas(frame, width=r, height=r, highlightthickness=0, bd=0,
+                               bg=behind, insertwidth=0)
+                # the quarter of the disc that lies inside the canvas, in the card colour
+                cv.create_arc(box, start=start, extent=90, style="pieslice",
+                              fill=fill, outline=fill, width=1)
+                cv.place(in_=frame, relx=relx, rely=rely, x=ox, y=oy, anchor=anchor)
+                made.append(cv)
+            frame._corner_canvases = made
+        except Exception:                                       # noqa: BLE001
+            log_error("card corners")
 
 
 # =============================================================================
 # Main window hooks
 # =============================================================================
-def _hook_app():
-    cls = getattr(E, "AtelierApp", None)
-    if cls is None or getattr(cls, "_atl_291", False):
-        return
-    cls._atl_291 = True
-    o_build = cls.build_ui
-
-    def build_ui(self, *a, **k):
-        res = o_build(self, *a, **k)
-        try:
-            _watch_panes(self)
-        except Exception:                                       # noqa: BLE001
-            log_error("pane watch")
-        try:
-            row = getattr(self, "_flow_row", None)
-            if row:
-                row[1].configure(style="AtlState.TMenubutton")
-        except Exception:                                       # noqa: BLE001
-            pass
-        return res
-    cls.build_ui = build_ui
-    o_ident = getattr(cls, "update_identity", None)
-    if o_ident:
-        def update_identity(self, *a, **k):
-            res = o_ident(self, *a, **k)
-            try:
-                self.account_menu.add_command(label="⊞  Reset window layout",
-                                              command=lambda: guard_panes(self, force=True))
-            except Exception:                                   # noqa: BLE001
-                pass
-            return res
-        cls.update_identity = update_identity
-
-
 def install(module):
     global E
     E = module
-    if getattr(module, "_fix291_installed", False):
+    if getattr(module, "_layout_installed", False):
         return
-    module._fix291_installed = True
-    for n in ("atelier_polish", "atelier_guide", "atelier_flow", "atelier_access", "atelier_states",
-              "atelier_layout", "atelier_v29"):
-        mm = sys.modules.get(n)
-        if mm is not None:
-            mm.VERSION = VERSION
+    module._layout_installed = True
     if hasattr(module, "render_placeholder"):
         ORIG["placeholder"] = module.render_placeholder
         module.render_placeholder = render_placeholder
-    for fn in (_wrap_style, _hook_app, _hook_mainloop):
+    for fn in (_wrap_style,):
         try:
             fn()
         except Exception:                                       # noqa: BLE001
             log_error("2.9.1 install")
+
+
+# Main-window pieces (joined to the window in atelier_pdm.py)
+def after_build_ui(self):
+    try:
+        _watch_panes(self)
+    except Exception:                                       # noqa: BLE001
+        log_error("pane watch")
+    try:
+        flow_toolbar(self)
+    except Exception:                                       # noqa: BLE001
+        log_error("toolbar flow")
+    try:
+        round_cards(self)
+    except Exception:                                       # noqa: BLE001
+        log_error("card corners")
+    try:
+        row = getattr(self, "_flow_row", None)
+        if row:
+            row[1].configure(style="AtlState.TMenubutton")
+    except Exception:                                       # noqa: BLE001
+        pass
+
+
+def after_update_identity(self):
+    try:
+        self.account_menu.add_command(label="⊞  Reset window layout",
+                                      command=lambda: guard_panes(self, force=True))
+    except Exception:                                   # noqa: BLE001
+        pass
+
+
+def after_apply_theme(self):
+    """The card corners are painted in the theme's colours, so they're redrawn on every theme change."""
+    try:
+        round_cards(self)
+    except Exception:                                   # noqa: BLE001
+        log_error("card corners")

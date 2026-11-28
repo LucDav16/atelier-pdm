@@ -22,9 +22,12 @@ jobs:
         run: python -m PyInstaller --noconfirm --clean --distpath dist --workpath build atelier.spec
       - name: Install Inno Setup
         run: choco install innosetup -y --no-progress
+      - name: Read the version
+        shell: bash
+        run: echo "APPVER=$(python -c 'import atelier_version; print(atelier_version.VERSION)')" >> "$GITHUB_ENV"
       - name: Build the installer
         shell: cmd
-        run: '"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /Qp "/DDistDir=dist\Atelier PDM" installer.iss'
+        run: '"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /Qp "/DAppVersion=%APPVER%" "/DDistDir=dist\Atelier PDM" installer.iss'
       - uses: actions/upload-artifact@v4
         with:
           name: AtelierPDM-installer

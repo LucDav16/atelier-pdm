@@ -1,6 +1,7 @@
 @echo off
 rem ================================================================
-rem  Builds Atelier PDM and its installer:  Output\AtelierPDM-Setup-2.9.0exe
+rem  Builds Atelier PDM and its installer:  Output\AtelierPDM-Setup-<version>.exe
+rem  (the version comes from atelier_version.py)
 rem  Needs: Python 3.10+ (python.org) and Inno Setup 6 (jrsoftware.org)
 rem  The bulky build files go to %LOCALAPPDATA%\Atelier PDM Build so they
 rem  don't sync to your cloud drive. Only the finished installer lands here.
@@ -8,13 +9,15 @@ rem ================================================================
 setlocal
 cd /d "%~dp0"
 set "WORK=%LOCALAPPDATA%\Atelier PDM Build"
-for %%F in (atelier_pdm.py atelier_panel.py atelier_secure.py atelier_setup.py atelier_launcher.py atelier_cam.py atelier_cam_ui.py atelier.spec installer.iss atelier.ico atelier_solidcraft.ico atelier_physcad.ico atelier_cam.ico) do (
+for %%F in (atelier_version.py atelier_pdm.py atelier_panel.py atelier_secure.py atelier_setup.py atelier_launcher.py atelier_cam.py atelier_cam_ui.py atelier.spec installer.iss atelier.ico atelier_solidcraft.ico atelier_physcad.ico atelier_cam.ico) do (
   if not exist "%%F" ( echo Missing %%F - run make_build_kit.py again. & goto :fail )
 )
-findstr /c:"_secure.install" atelier_pdm.py >nul || ( echo atelier_pdm.py hasn't been upgraded - run:  py apply_v2_6.py & goto :fail )
-
 where py >nul 2>nul && (set "PY=py -3") || (set "PY=python")
 %PY% --version >nul 2>nul || ( echo Python isn't installed. Get it from https://www.python.org/downloads/ & goto :fail )
+set "APPVER="
+for /f "delims=" %%V in ('%PY% -c "import atelier_version; print(atelier_version.VERSION)"') do set "APPVER=%%V"
+if not defined APPVER ( echo Couldn't read the version from atelier_version.py & goto :fail )
+echo Building Atelier PDM %APPVER%
 
 if not exist "%WORK%\venv\Scripts\python.exe" (
   echo Creating the build environment in "%WORK%" ...
@@ -40,9 +43,9 @@ if not defined ISCC (
 )
 echo.
 echo Building the installer...
-"%ISCC%" /Qp "/DDistDir=%WORK%\dist\Atelier PDM" "/O%~dp0Output" installer.iss || goto :fail
+"%ISCC%" /Qp "/DAppVersion=%APPVER%" "/DDistDir=%WORK%\dist\Atelier PDM" "/O%~dp0Output" installer.iss || goto :fail
 echo.
-echo Done:  %~dp0Output\AtelierPDM-Setup-2.10.0.exe
+echo Done:  %~dp0Output\AtelierPDM-Setup-%APPVER%.exe
 goto :end
 
 :fail

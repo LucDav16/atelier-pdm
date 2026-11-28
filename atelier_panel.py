@@ -65,7 +65,9 @@ import shutil
 import socket
 import sqlite3
 import threading
+import ctypes
 import subprocess
+import traceback
 
 import tkinter as tk
 from tkinter import ttk, messagebox
@@ -105,8 +107,18 @@ def _load_engine():
 
 
 A, _ENGINE_ERROR = _load_engine()
+if A is not None:
+    try:
+        import atelier_cam as _cam_engine
+        _cam_engine.install(A)               # binds the feature modules (2.9 / 2.10) in this process too
+    except Exception:                        # noqa: BLE001 - older engines simply have no feature modules
+        pass
 if A is not None and getattr(A, "secure_shutil", None) is not None:
     shutil = A.secure_shutil                 # read-only copies from an encrypted vault are decrypted
+
+from atelier_version import VERSION                  # noqa: E402
+import atelier_polish as _polish                     # noqa: E402  (logo, window icon)
+import atelier_ux as _ux                             # noqa: E402  (hover tips, logo, drag and drop, Help)
 
 SC_APP = "solidcraft"
 SC_THEME = "SolidCraft"
@@ -1052,6 +1064,441 @@ def _panel_dialog_show(self):
     return self.result
 
 
+# =============================================================================
+# Panel helpers: error log, frosted-glass background, compact buttons, Explorer-style vault browser
+# =============================================================================
+def _log_error(where):
+    """Writes the traceback of what just failed to %LOCALAPPDATA%\\Atelier PDM\\atelier_error.log."""
+    try:
+        base = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "Atelier PDM")
+        os.makedirs(base, exist_ok=True)
+        with open(os.path.join(base, "atelier_error.log"), "a", encoding="utf-8") as f:
+            f.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} · {where} ({VERSION}) =====\n"
+                    f"{traceback.format_exc()}\n")
+    except Exception:                                           # noqa: BLE001
+        pass
+
+
+# ---- translucent ("frosted glass") panel background -------------------------------------------------------------
+_GLASS_LEVELS = (("off", "Off"), ("light", "Light"), ("medium", "Medium"), ("strong", "Strong"))
+
+
+_GLASS_TINT = {"light": 0xD0, "medium": 0xA8, "strong": 0x78}       # how much of the theme colour is laid over
+
+
+_GLASS_FRAMES = ("TFrame",)                                         # the panel's background frames
+
+
+ACCENT_BLURBEHIND, ACCENT_ACRYLIC, ACCENT_DISABLED = 3, 4, 0
+
+
+_WCA_ACCENT_POLICY = 19
+
+
+def _glass_rgb(c):
+    c = str(c).lstrip("#")
+    return tuple(int(c[i:i + 2], 16) for i in (0, 2, 4)) if len(c) == 6 else (32, 34, 38)
+
+
+def _glass_key(bg):
+    """A colour one step from bg that the theme doesn't use: drawn there, Windows makes it see-through."""
+    r, g, b = _glass_rgb(bg)
+    b2 = b + 1 if b < 255 else b - 1
+    return "#%02x%02x%02x" % (r, g, b2)
+
+
+def _glass_tint_abgr(bg, level):
+    """Acrylic tint as 0xAABBGGRR."""
+    r, g, b = _glass_rgb(bg)
+    return (_GLASS_TINT.get(level, 0xC0) << 24) | (b << 16) | (g << 8) | r
+
+
+class _GlassAccent(ctypes.Structure):
+    _fields_ = [("AccentState", ctypes.c_int), ("AccentFlags", ctypes.c_int),
+                ("GradientColor", ctypes.c_uint), ("AnimationId", ctypes.c_int)]
+
+
+class _GlassWCAD(ctypes.Structure):
+    _fields_ = [("Attribute", ctypes.c_int), ("Data", ctypes.c_void_p), ("SizeOfData", ctypes.c_size_t)]
+
+
+def _glass_hwnd(root):
+    try:
+        fr = root.wm_frame()
+        h = int(fr, 16) if isinstance(fr, str) else int(fr)
+        if h:
+            return h
+    except Exception:                                           # noqa: BLE001
+        pass
+    try:
+        return ctypes.windll.user32.GetParent(root.winfo_id()) or root.winfo_id()
+    except Exception:                                           # noqa: BLE001
+        return 0
+
+
+def _glass_blur(root, on, tint=0, acrylic=True):
+    """Acrylic (or plain blur) behind the window. Returns True if Windows accepted it."""
+    if sys.platform != "win32":
+        return False
+    try:
+        fn = ctypes.windll.user32.SetWindowCompositionAttribute
+    except (AttributeError, OSError):
+        return False
+    h = _glass_hwnd(root)
+    if not h:
+        return False
+    acc = _GlassAccent(ACCENT_DISABLED if not on else (ACCENT_ACRYLIC if acrylic else ACCENT_BLURBEHIND),
+                  2 if on else 0, tint if on else 0, 0)
+    data = _GlassWCAD(_WCA_ACCENT_POLICY, ctypes.cast(ctypes.pointer(acc), ctypes.c_void_p), ctypes.sizeof(acc))
+    try:
+        return bool(fn(ctypes.c_void_p(h), ctypes.byref(data)))
+    except Exception:                                           # noqa: BLE001
+        return False
+
+
+def _glass_level(self):
+    v = self.settings.get("panel_translucency", "off")
+    return v if v in dict(_GLASS_LEVELS) else "off"
+
+
+def _glass_wanted(self):
+    if _glass_level(self) == "off" or not getattr(self, "expanded", True):
+        return False
+    try:
+        if self._dialog_open():
+            return False
+    except Exception:                                           # noqa: BLE001
+        pass
+    if self.root.state() == "withdrawn":
+        return False
+    return True
+
+
+def _glass_paint(self, key):
+    """Background frames (and the window itself) in key, or back to the theme colour when key is None."""
+    bg = self.t.get("bg") or self.t.get("panel_bg")
+    col = key or self.__dict__.get("_atl_frame_bg") or self.style.lookup("TFrame", "background") or bg
+    if key and "_atl_frame_bg" not in self.__dict__:
+        self._atl_frame_bg = self.style.lookup("TFrame", "background") or bg
+    for st in _GLASS_FRAMES:
+        self.style.configure(st, background=col)
+    try:
+        self.root.configure(bg=col)
+    except Exception:                                           # noqa: BLE001
+        pass
+
+
+def _glass_apply(self, force=False):
+    want = _glass_wanted(self)
+    lv = _glass_level(self)
+    state = (want, lv, self.theme_name) if want else (False,)
+    if not force and self.__dict__.get("_atl_glass") == state:
+        return
+    self._atl_glass = state
+    try:
+        self.root.attributes("-alpha", 1.0)                     # undo the earlier whole-window opacity
+    except Exception:                                           # noqa: BLE001
+        pass
+    if not want:
+        try:
+            self.root.attributes("-transparentcolor", "")
+        except Exception:                                       # noqa: BLE001
+            pass
+        _glass_blur(self.root, False)
+        _glass_paint(self, None)
+        self.__dict__.pop("_atl_frame_bg", None)
+        return
+    base = self.__dict__.get("_atl_frame_bg") or self.style.lookup("TFrame", "background") or self.t.get("bg")
+    self._atl_frame_bg = base
+    key = _glass_key(base)
+    _glass_paint(self, key)
+    try:
+        self.root.attributes("-transparentcolor", key)
+    except Exception:                                           # noqa: BLE001
+        self._atl_glass = (False,)
+        _glass_paint(self, None)
+        return
+    ok = _glass_blur(self.root, True, _glass_tint_abgr(base, lv), acrylic=True) or \
+        _glass_blur(self.root, True, _glass_tint_abgr(base, lv), acrylic=False)
+    if not ok and sys.platform == "win32":
+        # no blur from Windows: clear see-through would be unreadable, so stay solid
+        self.root.attributes("-transparentcolor", "")
+        _glass_paint(self, None)
+        self._atl_glass = (False,)
+        if not self.__dict__.get("_atl_warned"):
+            self._atl_warned = True
+            self.say("Translucency isn't available on this version of Windows - the panel stays solid.", "warn")
+
+
+def _glass_set_level(self, lv):
+    self.settings["panel_translucency"] = lv
+    self.save_settings()
+    _glass_apply(self, force=True)
+    self.say("Translucency: " + dict(_GLASS_LEVELS)[lv].lower() + "." + ("" if lv == "off" else
+             " The background between the cards is frosted glass while the panel is out."), "ok")
+
+
+# ---- compact action buttons and the Explorer-style vault browser ------------------------------------------------
+def _nav_tip(self, widget, text):
+    try:
+        _ux.attach_tip(widget, text)
+    except Exception:                                           # noqa: BLE001
+        pass
+
+
+_NAV_SHORT = {  # attribute -> (short label, tooltip)
+    "b_checkout": ("↓ Check out", "Check out - lock it to you so you can edit it"),
+    "b_checkin": ("↑ Check in", "Save & check in - saves in the CAD program, then puts it back in the vault"),
+    "b_undo": ("↺ Undo", "Undo check-out - release your lock without changing the vault"),
+    "b_rev": ("Rev ▾", "Revision - minor or major up-issue"),
+    "b_export": ("⇪ Export", "Export STEP & PDF"),
+    "b_history": ("☰ History", "History of this file"),
+    "b_new": ("＋ New", "New part from a template"),
+}
+
+
+_NAV_ORDER = (("b_checkout", 0, 0), ("b_checkin", 0, 1), ("b_undo", 0, 2), ("b_rev", 0, 3),
+         ("b_export", 1, 0), ("b_history", 1, 1), ("b_new", 1, 2))
+
+
+def _nav_compact_actions(self):
+    S = self.S
+    act = self.b_checkout.master
+    for name, _r, _c in _NAV_ORDER:
+        b = getattr(self, name, None)
+        if b is not None:
+            b.grid_forget()
+    for c in range(4):
+        act.columnconfigure(c, weight=1, uniform="a")
+    for name, r, c in _NAV_ORDER:
+        b = getattr(self, name, None)
+        if b is None:
+            continue
+        style = str(b.cget("style") or "TButton")
+        base = style.split(".", 1)[1] if "." in style and style.startswith("Act") else style
+        b.configure(text=_NAV_SHORT[name][0], style="Act" + ("." + base if base != "TButton" else ".TButton"))
+        b.grid(row=r, column=c, sticky="ew", padx=S(1), pady=S(1))
+        _nav_tip(self, b, _NAV_SHORT[name][1])
+
+
+def _nav_style_actions(self):
+    s, S = self.style, self.S
+    for base in ("TButton", "Accent.TButton", "Success.TButton"):
+        name = "Act." + base
+        try:
+            for opt in ("background", "foreground", "bordercolor", "lightcolor", "darkcolor"):
+                v = s.lookup(base, opt)
+                if v:
+                    s.configure(name, **{opt: v})
+            m = s.map(base)
+            if m:
+                s.map(name, **m)
+        except Exception:                                       # noqa: BLE001
+            pass
+        s.configure(name, padding=(S(2), S(3)), font=("Segoe UI", 8))
+    try:
+        s.layout("Act.TButton", s.layout("TButton"))
+        s.layout("Act.Accent.TButton", s.layout("Accent.TButton"))
+        s.layout("Act.Success.TButton", s.layout("Success.TButton"))
+    except Exception:                                           # noqa: BLE001
+        pass
+
+
+def _nav_norm(rel):
+    rel = (rel or "").strip()
+    if rel in ("", ".", getattr(A, "VAULT_ROOT_LABEL", "Vault Root")):
+        return ""
+    return os.path.normpath(rel)
+
+
+def _nav_parent(rel):
+    rel = _nav_norm(rel)
+    p = os.path.dirname(rel)
+    return _nav_norm(p)
+
+
+def _nav_children(rel, folders, files_by_folder):
+    """(sub-folders, files) directly in rel."""
+    rel = _nav_norm(rel)
+    subs = sorted({_nav_norm(f) for f in folders if _nav_parent(f) == rel and _nav_norm(f) != rel and _nav_norm(f)},
+                  key=lambda x: os.path.basename(x).lower())
+    return subs, sorted(files_by_folder.get(rel, []), key=str.lower)
+
+
+def _nav_file_folder(name):
+    info = A.INDEX.files.get(name)
+    return _nav_norm(info.folder if info else (A.INDEX.records.get(name) or {}).get("folder_path") or "")
+
+
+def _nav_go(self, rel, push=True):
+    rel = _nav_norm(rel)
+    if rel and rel not in {_nav_norm(f) for f in A.INDEX.folders}:
+        rel = ""
+    cur = _nav_norm(getattr(self, "_cwd", ""))
+    if push and rel != cur:
+        self._back = (getattr(self, "_back", []) + [cur])[-50:]
+    self._cwd = rel
+    self.settings["panel_cwd"] = rel
+    try:
+        self.save_settings()
+    except Exception:                                           # noqa: BLE001
+        pass
+    self.rebuild_lists()
+
+
+def _nav_back(self):
+    back = getattr(self, "_back", [])
+    if back:
+        _nav_go(self, back.pop(), push=False)
+
+
+def _nav_up(self):
+    cur = _nav_norm(getattr(self, "_cwd", ""))
+    if cur:
+        _nav_go(self, _nav_parent(cur))
+
+
+def _nav_fill(self):
+    """Replaces the tree in the Vault tab with the contents of the current folder."""
+    tv = self.vault_tree
+    tv.delete(*tv.get_children())
+    names = self._sc_names()
+    by_folder = {}
+    for n in names:
+        by_folder.setdefault(_nav_file_folder(n), []).append(n)
+    cwd = _nav_norm(getattr(self, "_cwd", ""))
+    subs, files = _nav_children(cwd, A.INDEX.folders, by_folder)
+    icon_fn = getattr(getattr(A, "AtelierApp", None), "_folder_icon", None)
+    for rel in subs:
+        leaf = os.path.basename(rel)
+        try:
+            icon = icon_fn(rel, leaf)[0] if icon_fn else "📁"
+        except Exception:                                       # noqa: BLE001
+            icon = "📁"
+        inside = sum(1 for k, v in by_folder.items() for _ in v if k == rel or k.startswith(rel + os.sep))
+        tv.insert("", "end", iid="d:" + rel, text=f"{icon}  {leaf}", tags=("dir",),
+                  values=(str(inside) if inside else "", "›"))
+    for n in files:
+        self._row(tv, "", n)
+    if not subs and not files:
+        tv.insert("", "end", iid="x:empty", text="   (empty folder)", tags=("dir",))
+    _nav_update(self)
+
+
+def _nav_update(self):
+    nav = getattr(self, "_nav", None)
+    if not nav:
+        return
+    back_b, up_b, crumbs = nav
+    q = self.search_var.get().strip()
+    cwd = _nav_norm(getattr(self, "_cwd", ""))
+    back_b.state(["!disabled"] if (getattr(self, "_back", []) and not q) else ["disabled"])
+    up_b.state(["!disabled"] if (cwd and not q) else ["disabled"])
+    for w in crumbs.winfo_children():
+        w.destroy()
+    import tkinter as tk
+    t, S = self.t, self.S
+    bg = self.style.lookup("Card.TFrame", "background") or t.get("panel_bg")
+    if q:
+        tk.Label(crumbs, text="Search results - all folders", bg=bg, fg=t["muted_fg"],
+                 font=("Segoe UI", 8)).pack(side="left")
+        return
+    parts = [("Vault", "")]
+    acc = ""
+    for p in (cwd.split(os.sep) if cwd else []):
+        acc = os.path.join(acc, p) if acc else p
+        parts.append((p, acc))
+    shown = parts if len(parts) <= 3 else [parts[0], ("…", None)] + parts[-2:]
+    for i, (label, rel) in enumerate(shown):
+        last = i == len(shown) - 1
+        lb = tk.Label(crumbs, text=label, bg=bg, fg=t["fg"] if last else t["accent"],
+                      font=("Segoe UI Semibold" if last else "Segoe UI", 8), cursor="" if (last or rel is None)
+                      else "hand2")
+        lb.pack(side="left")
+        if not last and rel is not None:
+            lb.bind("<Button-1>", lambda e, r=rel: _nav_go(self, r))
+        if not last:
+            tk.Label(crumbs, text=" › ", bg=bg, fg=t["muted_fg"], font=("Segoe UI", 8)).pack(side="left")
+
+
+def _nav_row_click(self, e):
+    tv = self.vault_tree
+    iid = tv.identify_row(e.y)
+    if iid.startswith("d:"):
+        _nav_go(self, iid[2:])
+        return "break"
+    return None
+
+
+def _nav_build(self):
+    import tkinter as tk
+    from tkinter import ttk
+    S = self.S
+    tv = self.vault_tree
+    host = tv.master
+    bar = ttk.Frame(host, style="Card.TFrame")
+    bar.pack(side="top", fill="x", pady=(S(2), S(3)), before=tv)
+    back_b = ttk.Button(bar, text="‹", width=2, style="Act.TButton", command=lambda: _nav_back(self))
+    up_b = ttk.Button(bar, text="↑", width=2, style="Act.TButton", command=lambda: _nav_up(self))
+    back_b.pack(side="left")
+    up_b.pack(side="left", padx=(S(2), S(6)))
+    crumbs = tk.Frame(bar, bd=0, highlightthickness=0,
+                      bg=self.style.lookup("Card.TFrame", "background") or self.t.get("panel_bg"))
+    crumbs.pack(side="left", fill="x", expand=True)
+    _nav_tip(self, back_b, "Back (Alt+Left)")
+    _nav_tip(self, up_b, "Up a level (Backspace)")
+    self._nav = (back_b, up_b, crumbs)
+    tv.heading("#0", text="Name", anchor="w")
+    tv.heading("rev", text="Rev", anchor="w")
+    tv.bind("<ButtonRelease-1>", lambda e: _nav_row_click(self, e), add="+")
+    tv.bind("<BackSpace>", lambda e: (_nav_up(self), "break")[1])
+    tv.bind("<Alt-Left>", lambda e: (_nav_back(self), "break")[1])
+    tv.bind("<Return>", lambda e: (_nav_enter(self), "break")[1])
+
+
+def _nav_enter(self):
+    sel = self.vault_tree.selection()
+    if sel and sel[0].startswith("d:"):
+        _nav_go(self, sel[0][2:])
+    elif sel and sel[0].startswith("f:"):
+        self.open_vault_file(sel[0][2:])
+
+
+def _nav_start_folder(self):
+    saved = _nav_norm(self.settings.get("panel_cwd", ""))
+    if saved and saved in {_nav_norm(f) for f in A.INDEX.folders}:
+        return saved
+    f = self.current() if hasattr(self, "current") else None
+    if f:
+        return _nav_file_folder(f)
+    return ""
+
+
+def _nav_setup(self):
+    """Compact buttons and the folder bar on an already-built panel. Safe to call more than once."""
+    if self.__dict__.get("_atl_295_ui"):
+        return
+    self._atl_295_ui = True
+    try:
+        _nav_style_actions(self)
+        _nav_compact_actions(self)
+    except Exception:                                           # noqa: BLE001
+        _log_error("compact actions")
+    try:
+        self._back = []
+        self._cwd = _nav_start_folder(self)
+        _nav_build(self)
+        self.rebuild_lists()
+    except Exception:                                           # noqa: BLE001
+        _log_error("vault navigation")
+
+
+def _edge_colours(t, body_bg=None):
+    hdr = t.get("header_bg") or t.get("panel_bg") or "#172033"
+    body = body_bg or t.get("bg") or t.get("panel_bg") or hdr
+    return hdr, body
+
+
 class Panel:
     WIDTHS = {"Narrow": 320, "Normal": 360, "Wide": 420}
     RAIL = 30
@@ -1155,6 +1602,11 @@ class Panel:
                 self.root.after(2500, lambda: self.say(
                     "Tip: click the pin to choose. Unpinned, the panel hides when the mouse leaves; touch "
                     f"{APP.label}'s right edge to bring it back. » hides it straight away."))
+        _ux.STATE["app"] = self
+        try:
+            self.root.after(600, lambda: _ux.enable_drop(self.root, lambda p, x, y: _ux.handle_drop(self, p, x, y)))
+        except Exception:                                           # noqa: BLE001
+            pass
 
     # ------------------------------------------------------------------ helpers
     def S(self, n):
@@ -1330,11 +1782,13 @@ class Panel:
         self.b_export = ttk.Button(act, text="⇪  Export STEP & PDF", command=self.do_export)
         self.b_history = ttk.Button(act, text="☰  History", command=self.do_history)
         self.b_new = ttk.Button(act, text="＋  New Part", command=self.do_new_part)
+        self.b_split = ttk.Button(act, text="⚙  Split Assembly…", command=self.do_split_assembly)
         grid = ((self.b_checkout, 0, 0), (self.b_checkin, 0, 1), (self.b_undo, 1, 0), (self.b_rev, 1, 1),
                 (self.b_export, 2, 0), (self.b_history, 2, 1))
         for b, r, c in grid:
             b.grid(row=r, column=c, sticky="ew", padx=S(2), pady=S(2))
         self.b_new.grid(row=3, column=0, columnspan=2, sticky="ew", padx=S(2), pady=S(2))
+        self.b_split.grid(row=4, column=0, columnspan=2, sticky="ew", padx=S(2), pady=S(2))
 
         # ---- browser
         br = ttk.Frame(body, style="Card.TFrame", padding=S(8))
@@ -1354,6 +1808,7 @@ class Panel:
         self.recent_tree = self._make_tree("  Recent  ")
         self.vault_tree.bind("<<TreeviewOpen>>", lambda e: self._dir_toggle(True))
         self.vault_tree.bind("<<TreeviewClose>>", lambda e: self._dir_toggle(False))
+        _nav_setup(self)
 
     def _make_tree(self, title):
         S = self.S
@@ -1416,6 +1871,10 @@ class Panel:
         s.configure("TNotebook.Tab", font=(F, 8), padding=(S(10), S(4)))
         s.map("TNotebook.Tab", background=[("selected", mix(pb, fg, 0.08)), ("active", mix(pb, fg, 0.04))],
               foreground=[("selected", fg), ("active", fg)])
+        try:
+            _nav_style_actions(self)
+        except Exception:                                           # noqa: BLE001
+            pass
 
     def _view_theme(self, t):
         """The preview uses SolidCraft's blue viewport and grey parts when matching SolidCraft."""
@@ -1435,6 +1894,12 @@ class Panel:
         self.ib_pin.redraw()
 
     def apply_theme(self):
+        self.__dict__.pop("_atl_frame_bg", None)
+        try:
+            if self.__dict__.get("_atl_glass", (False,))[0]:
+                _glass_paint(self, None)
+        except Exception:                                       # noqa: BLE001
+            pass
         t, s, S = self.t, self.style, self.S
         A.style_ttk(self.root, s, t, S)
         self._panel_styles(t)
@@ -1455,8 +1920,16 @@ class Panel:
         self._theme_rail()
         self._update_link_label()
         self.update_card()
+        _ux.retheme_all(self.t.get("header_bg"), self.t.get("header_fg"))
+        try:
+            _glass_apply(self, force=True)
+        except Exception:                                       # noqa: BLE001
+            _log_error("translucency theme")
 
     def _draw_logo(self):
+        for painter in (_polish.paint_logo, _ux.paint_logo):
+            if painter(self.logo, self.S(22), self.t["header_bg"]):
+                return
         c, t, S = self.logo, self.t, self.S
         c.delete("all")
         c.configure(bg=t["header_bg"])
@@ -1525,6 +1998,24 @@ class Panel:
         m.add_command(label="Open full Atelier PDM", command=self.open_full_app)
         m.add_separator()
         m.add_command(label="Close panel", command=self.quit)
+        self.menu.add_separator()
+        self.menu.add_command(label="❓  Help   F1", command=lambda: _ux.open_help(self.root, "Companion panels"))
+        try:
+            v = self.__dict__.get("_atl_tv")
+            if v is None:
+                v = self._atl_tv = tk.StringVar(master=self.root)
+            v.set(_glass_level(self))
+            tm = tk.Menu(m, tearoff=0, **self.menu_colors())
+            for key, label in _GLASS_LEVELS:
+                tm.add_radiobutton(label=label, variable=v, value=key, command=lambda: _glass_set_level(self, v.get()),
+                                   state="normal" if (sys.platform == "win32" or key == "off") else "disabled")
+            try:
+                idx = m.index("Panel look") + 1
+                m.insert_cascade(idx, label="Translucency", menu=tm)
+            except Exception:                                       # noqa: BLE001
+                m.add_cascade(label="Translucency", menu=tm)
+        except Exception:                                           # noqa: BLE001
+            _log_error("translucency menu")
 
 
     # ------------------------------------------------------------------ overlay sizing
@@ -1549,14 +2040,33 @@ class Panel:
     def _place_grips(self):
         S = self.S
         show = self._overlay_active() and self.expanded
-        col = A.mix(self.t["accent"], self.t["header_bg"], 0.55)
-        for edge, g in self.grips.items():
+        grips = self.grips
+        if "left_hdr" not in grips and "left" in grips:
+            g = tk.Frame(self.root, bd=0, highlightthickness=0, cursor="sb_h_double_arrow")
+            g.bind("<ButtonPress-1>", lambda e: self._drag_start("left", e))
+            g.bind("<B1-Motion>", self._drag_move)
+            g.bind("<ButtonRelease-1>", self._drag_end)
+            grips["left_hdr"] = g
+        try:
+            body_bg = self.style.lookup("TFrame", "background") or None
+        except Exception:                                           # noqa: BLE001
+            body_bg = None
+        hdr_col, body_col = _edge_colours(self.t, body_bg)
+        try:
+            hdr_h = max(S(30), self._hdr_widgets[0].winfo_height())
+        except Exception:                                           # noqa: BLE001
+            hdr_h = S(52)
+        for edge, g in grips.items():
             if not show:
                 g.place_forget()
                 continue
-            g.configure(bg=col)
-            if edge == "left":
-                g.place(x=0, y=0, width=S(4), relheight=1)
+            col = hdr_col if edge in ("top", "left_hdr") else body_col
+            if str(g.cget("bg")) != col:
+                g.configure(bg=col)
+            if edge == "left_hdr":
+                g.place(x=0, y=0, width=S(4), height=hdr_h)
+            elif edge == "left":
+                g.place(x=0, y=hdr_h, width=S(4), relheight=1, height=-hdr_h)
             elif edge == "top":
                 g.place(x=0, y=0, relwidth=1, height=S(3))
             else:
@@ -1654,6 +2164,10 @@ class Panel:
                          fill=mix(acc, "#000000", 0.3), outline="")
         self._paint_rail()
         self._layout_rail()
+        try:
+            _ux.paint_logo(self.rail_logo, self.S(20), self.t["header_bg"])
+        except Exception:                                           # noqa: BLE001
+            pass
 
     def _edge_mode(self):
         return self.hide_style_var.get() == "edge"
@@ -1821,13 +2335,28 @@ class Panel:
         self._paint_rail()
 
     def _apply_geometry(self):
-        if not self._anchor or self._decorated is not False:
+        if self._anchor and self._decorated is False:
+            geom = flyout_geometry(self._anchor, self._rail_width(), self._panel_w(), self.rail_shown, self.expanded)
+            if geom != self._last_geom:
+                self._last_geom = geom
+                self.root.geometry(geom)
+            self._place_grips()
+        if getattr(self, "_atl_hidden", False) and self._decorated is False and self._last_geom:
+            self._reveal()
+
+    def _reveal(self):
+        """Shows a panel that was kept hidden until it had docked beside the CAD program."""
+        if not getattr(self, "_atl_hidden", False):
             return
-        geom = flyout_geometry(self._anchor, self._rail_width(), self._panel_w(), self.rail_shown, self.expanded)
-        if geom != self._last_geom:
-            self._last_geom = geom
-            self.root.geometry(geom)
-        self._place_grips()
+        self._atl_hidden = False
+        try:
+            del self.root.deiconify
+        except AttributeError:
+            pass
+        try:
+            self.root.deiconify()
+        except Exception:                                           # noqa: BLE001
+            pass
 
     def _dialog_open(self):
         try:
@@ -1856,6 +2385,10 @@ class Panel:
             x, y, w, h = r.winfo_rootx(), r.winfo_rooty(), r.winfo_width(), r.winfo_height()
         return x - pad <= px < x + w + pad and y - pad <= py < y + h + pad
     def _hover_tick(self):
+        try:
+            _glass_apply(self)
+        except Exception:                                           # noqa: BLE001
+            _log_error("translucency")
         if not self.running:
             return
         try:
@@ -2010,7 +2543,7 @@ class Panel:
         self.f_pill.configure(text=label.upper(), bg=pill, fg=A.text_on(pill))
         pp = A.parse_pn(os.path.splitext(f)[0])
         self.kv["pn"].configure(text=rec.get("part_number") or (pp[3] if pp else "—"))
-        self.kv["rev"].configure(text=rec.get("revision") or "A-01")
+        self.kv["rev"].configure(text=rec.get("revision") or getattr(A, "first_rev", lambda: "A-01")())
         self.kv["folder"].configure(text=(info.folder if info else (rec.get("folder_path") or "—") + "  (pending)"))
         if self.focus_is_not_in_entries():
             self.part_var.set(A.display_part_name(f, rec))
@@ -2062,6 +2595,10 @@ class Panel:
             e.state(["!disabled"] if editable else ["disabled"])
         self.b_checkout.configure(text="↓  Sync Library Part" if key == "lib" else "↓  Check Out")
         self._rail_state(f, key)
+        try:
+            self.b_checkout.configure(text="↓ Sync lib" if key == "lib" else _NAV_SHORT["b_checkout"][0])
+        except Exception:                                           # noqa: BLE001
+            pass
 
     # ------------------------------------------------------------------ preview
     def request_redraw(self):
@@ -2142,7 +2679,7 @@ class Panel:
         key = A.file_state(name)[0]
         tags = [key] + (["active"] if name == self.active_file else [])
         tv.insert(parent, "end", iid="f:" + name, text="  " + name, tags=tags,
-                  values=(rec.get("revision") or "A-01", self.STATE_ICON.get(key, "")))
+                  values=(rec.get("revision") or getattr(A, "first_rev", lambda: "A-01")(), self.STATE_ICON.get(key, "")))
 
     def rebuild_lists(self):
         self._search_job = None
@@ -2199,6 +2736,13 @@ class Panel:
                 self._row(tv, "", n)
         if self.active_file and self.vault_tree.exists("f:" + self.active_file) and not q:
             self.vault_tree.see("f:" + self.active_file)
+        try:
+            if not self.search_var.get().strip():
+                _nav_fill(self)
+            else:
+                _nav_update(self)
+        except Exception:                                           # noqa: BLE001
+            _log_error("vault browser")
 
     def _dir_toggle(self, opened):
         iid = self.vault_tree.focus()
@@ -2215,6 +2759,8 @@ class Panel:
         self.update_card()
 
     def _on_double(self, tv, e):
+        if tv is getattr(self, "vault_tree", None) and tv.identify_row(e.y).startswith("d:"):
+            return "break"
         iid = tv.identify_row(e.y)
         if iid.startswith("f:"):
             self.open_vault_file(iid[2:])
@@ -2453,6 +2999,18 @@ class Panel:
         self.open_in_solidcraft(name, path)
 
     # ------------------------------------------------------------------ actions
+    def _readonly_copy_open(self, f):
+        """True when SolidCraft is showing a read-only copy of f - a copy the panel made
+        (_Reference) or one opened from the main window (_ReadOnly)."""
+        path = (self.doc or {}).get("path") or ""
+        if not path:
+            path = self.opened.get(f, "")
+        if not path:
+            return False
+        if os.path.splitext(os.path.basename(path))[0] != os.path.splitext(f)[0]:
+            return False
+        return path.startswith((self.ref_dir(), os.path.join(A.LOCAL_WORKSPACE, "_ReadOnly")))
+
     def do_check_out(self):
         f = self.current()
         if not f:
@@ -2461,10 +3019,12 @@ class Panel:
         self.report(res)
         if res[0] == "error":
             return
-        if self.opened.get(f, "").startswith(self.ref_dir()) and self.is_active(f):
-            if messagebox.askyesno("Open editable copy", f"{APP.label} has the read-only copy of '{f}' open.\n\n"
-                                   "Open your checked-out, editable copy instead?", parent=self.root):
-                self.open_in_solidcraft(f, A.sandbox_path(f))
+        # A read-only copy can't be saved even now the part is checked out - switching SolidCraft
+        # to the editable copy straight away, so saving just works. (Unsaved changes, if any, are
+        # asked about inside open_in_solidcraft.)
+        if self.is_active(f) and self._readonly_copy_open(f):
+            self.open_in_solidcraft(f, A.sandbox_path(f))
+            self.say(f"Switched '{f}' to your editable copy - the read-only copy can't be saved.", "ok")
 
     def do_check_in(self):
         f = self.current()
@@ -2515,7 +3075,7 @@ class Panel:
         f = self.current()
         if not f:
             return
-        curr = (A.INDEX.records.get(f) or {}).get("revision") or "A-01"
+        curr = (A.INDEX.records.get(f) or {}).get("revision") or getattr(A, "first_rev", lambda: "A-01")()
         m = tk.Menu(self.root, tearoff=0, **self.menu_colors())
         for bump, label in (("minor", "Minor"), ("major", "Major")):
             nxt = A.calculate_next_rev(curr, bump) or "?"
@@ -2527,13 +3087,13 @@ class Panel:
         f = self.current()
         if not f:
             return
-        curr = (A.INDEX.records.get(f) or {}).get("revision") or "A-01"
+        curr = (A.INDEX.records.get(f) or {}).get("revision") or getattr(A, "first_rev", lambda: "A-01")()
         default = A.calculate_next_rev(curr, bump) or ""
 
         def submit(v):
             nr, c = v["rev"].strip().upper(), v["c"].strip()
-            if not A.REV_PATTERN.match(nr):
-                return "error", "Use the format letter-number, e.g. A-02 or B-01."
+            if not getattr(A, "valid_rev", lambda s: bool(A.REV_PATTERN.match(s or "")))(nr):
+                return "error", getattr(A, "rev_hint", lambda: "Use the format letter-number, e.g. A-02 or B-01.")()
             if nr != default and not c:
                 return "error", "You changed the suggested revision, so add a comment."
             return self._guard(A.up_issue, f, nr, c)
@@ -2625,11 +3185,12 @@ class Panel:
 
     def _register_new(self, filename, folder, pn, part, desc):
         """Records a file saved into the sandbox as a new vault file checked out to you."""
+        rev0 = getattr(A, "first_rev", lambda: "A-01")()
         with A.db() as c:
             c.execute("INSERT INTO files (filename, revision, locked_by, hash, is_library, folder_path, part_number, "
-                      "part_name, description) VALUES (?, 'A-01', ?, '', 0, ?, ?, ?, ?)",
-                      (filename, A.USER_NAME, folder, pn, part, desc))
-        A.log_audit(filename, f"Created in {APP.label}", "A-01", f"Saved from the panel, P/N {pn}")
+                      "part_name, description) VALUES (?, ?, ?, '', 0, ?, ?, ?, ?)",
+                      (filename, rev0, A.USER_NAME, folder, pn, part, desc))
+        A.log_audit(filename, f"Created in {APP.label}", rev0, f"Saved from the panel, P/N {pn}")
 
     def _wait_for_file(self, path, timeout=20.0):
         end = time.monotonic() + timeout
@@ -2785,6 +3346,25 @@ class Panel:
             if ctx and ctx["kind"]:
                 out.append((" › ".join(rel.split(os.sep)), rel, ctx))
         return out
+
+    def do_split_assembly(self):
+        """Splits the assembly shown here into numbered part files - the same wizard as the main app."""
+        import atelier_v210 as V
+        f = self.current()
+        if not f or os.path.splitext(f)[1].lower() != APP.ext:
+            messagebox.showinfo("Split Assembly", f"Open or pick an {APP.label} assembly ("
+                                f"{APP.ext}) first.", parent=self.root)
+            return
+        src = A.sandbox_path(f)
+        if not os.path.exists(src):
+            info = A.INDEX.files.get(f)
+            if not info:
+                self.report(("error", f"'{f}' is not in the vault and not in your sandbox."), refresh=False)
+                return
+            src = info.path
+        default = (A.INDEX.files[f].folder if f in A.INDEX.files else None) or \
+            next((fl[1] for fl in self.numbered_folders()), None)
+        V.split_wizard(self, src, default_folder=default)
 
     def do_new_part(self):
         try:
@@ -2980,10 +3560,18 @@ class Panel:
             pass
 
     def _place_initial(self):
+        _polish.set_window_icon(self.root)
+        floating = not WIN or self.mode_var.get() == "float"
+        if not floating:
+            self._atl_hidden = True
+            self.root.withdraw()
+            self.root.deiconify = lambda *a: None                   # stays hidden until it has docked
         geom = self.settings.get("panel_float_geom")
         self._set_decorated(True)
         self.root.geometry(geom or f"{self.S(self.WIDTHS[self.width_var.get()])}x{self.S(820)}")
         self.root.deiconify()
+        if not floating:
+            self.root.after(15000, self._reveal)                    # CAD program never appeared: show it anyway
 
     def set_mode(self):
         self.settings["panel_mode"] = self.mode_var.get()
@@ -3020,6 +3608,15 @@ class Panel:
     def _fit_solidcraft(self, h, ext, work, reserve):
         """Keeps `reserve` pixels free on SolidCraft's right. Only resizes it the first time, or when the reserve
         changes (auto-hide on/off, width change). Never touches a maximised or full-screen window afterwards."""
+        if h not in self.shrunk and self._in_launch():
+            if not (ext and (ext[2] - ext[0]) >= 700 and (ext[3] - ext[1]) >= 500):
+                return ext
+            if not is_zoomed(h):
+                self.shrunk[h] = (True, None)                       # closing the panel maximises it again
+                self.reserved[h] = reserve
+                show_window(h, SW_RESTORE)
+                set_visible_rect(h, work[0], work[1], work[2] - reserve, work[3])
+                return window_rect(h) or ext
         limit = work[2] - reserve
         if h not in self.shrunk:
             was_max = is_zoomed(h)
@@ -3042,7 +3639,29 @@ class Panel:
         self.reserved[h] = reserve
         return ext
 
+    def _in_launch(self):
+        """True for the first 40 seconds after the panel started the CAD program itself."""
+        t0 = self.__dict__.setdefault("_atl_t0", time.monotonic())
+        return bool(getattr(getattr(self, "args", None), "launch", False)) and time.monotonic() - t0 < 40.0
+
     def _track_window(self):
+        res = self._track_window_base()
+        try:
+            h = getattr(self, "sc_hwnd", None)
+            if h and self._in_launch() and self.mode_var.get() == "overlay":
+                done = self.__dict__.setdefault("_atl_maxed", set())
+                if h not in done:
+                    ext = window_rect(h)
+                    if ext and (ext[2] - ext[0]) >= 700 and (ext[3] - ext[1]) >= 500:
+                        done.add(h)
+                        if not is_zoomed(h) and not is_iconic(h):
+                            show_window(h, SW_MAXIMIZE)
+                            self._last_geom = None
+        except Exception:                                           # noqa: BLE001
+            _log_error("panel placement")
+        return res
+
+    def _track_window_base(self):
         if not WIN:
             return
         self._tick_n += 1
@@ -3231,6 +3850,9 @@ def main(argv=None):
     A.enable_dpi_awareness()
     root = tk.Tk()
     root.withdraw()
+    _ux = getattr(A, "_ux", None)
+    if _ux is not None:
+        _ux.prewarm_emoji_fonts(root)                   # pay the emoji font load behind the sign-in dialog
     try:
         A.init_db()
     except (OSError, sqlite3.Error) as e:

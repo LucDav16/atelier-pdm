@@ -1,0 +1,13 @@
+{
+  "id": "com.atelier.pdm",
+  "name": "Atelier PDM",
+  "version": "1.2.0",
+  "author": "Atelier",
+  "description": "Links to your Atelier PDM vault: part properties, open files, check out and in, next part number.",
+  "apiVersion": 1,
+  "main": "main.js",
+  "icon": "icon.svg",
+  "permissions": ["model.read", "model.write", "ui", "files"],
+  "network": [],
+  "ui": [{ "id": "panel", "title": "Atelier PDM", "html": "panel.html", "place": "right" }]
+}

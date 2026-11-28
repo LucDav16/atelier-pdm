@@ -14,9 +14,6 @@ Atelier PDM - polish (atelier_polish.py)  2.8.1
 * Panels start docked: the panel stays hidden until it has taken its docked place beside the CAD program,
   instead of appearing as a floating window first and then jumping into place.
 """
-import base64
-import importlib.abc
-import importlib.util
 import os
 import socket
 import subprocess
@@ -24,7 +21,7 @@ import sys
 import time
 import traceback
 
-VERSION = "2.8.1"
+from atelier_version import VERSION            # shown under the title in the header
 E = None
 WIN = sys.platform == "win32"
 _IMG = {}
@@ -2252,148 +2249,9 @@ def _hook_open(m):
     m.open_in_cad = open_in_cad
 
 
-def _hook_launcher():
-    """Launched from Atelier with ATELIER_ATTACH set: the CAD program is already starting, so wait for it
-    instead of starting a second copy."""
-    L = sys.modules.get("__main__")
-    orig = getattr(L, "prepare_cad", None)
-    if orig is None or getattr(orig, "_atl_polish", False):
-        return
-
-    def prepare_cad(engine, panel, key, sleep=time.sleep):
-        if not os.environ.get("ATELIER_ATTACH"):
-            return orig(engine, panel, key, sleep)
-        os.environ.pop("ATELIER_ATTACH", None)
-        apps, find = getattr(panel, "APPS", None), getattr(panel, "find_window", None)
-        if not apps or key not in apps or find is None:
-            return False
-        names = {n.lower() for n in apps[key].exe_names}
-        L.wait_for_window(find, names, timeout=60, sleep=sleep)
-        return True
-    prepare_cad._atl_polish = True
-    L.prepare_cad = prepare_cad
-
-
-# =============================================================================
-# Panels: hidden until docked
-# =============================================================================
-def patch_panel(mod):
-    cls = getattr(mod, "Panel", None)
-    if cls is None or getattr(cls, "_atl_polish", False):
-        return
-    cls._atl_polish = True
-    o_place = getattr(cls, "_place_initial", None)
-    o_apply = getattr(cls, "_apply_geometry", None)
-    if o_place is None or o_apply is None:
-        return
-
-    def reveal(self):
-        if not getattr(self, "_atl_hidden", False):
-            return
-        self._atl_hidden = False
-        try:
-            del self.root.deiconify
-        except AttributeError:
-            pass
-        try:
-            self.root.deiconify()
-        except Exception:                                       # noqa: BLE001
-            pass
-
-    def _place_initial(self):
-        set_window_icon(self.root)
-        floating = not getattr(mod, "WIN", False) or self.mode_var.get() == "float"
-        if floating:
-            return o_place(self)
-        self._atl_hidden = True
-        self.root.withdraw()
-        self.root.deiconify = lambda *a: None                   # stays hidden until it has docked
-        o_place(self)
-        self.root.after(15000, lambda: reveal(self))            # CAD program never appeared: show it anyway
-
-    def _apply_geometry(self, *a, **k):
-        res = o_apply(self, *a, **k)
-        if getattr(self, "_atl_hidden", False) and self._decorated is False and self._last_geom:
-            reveal(self)
-        return res
-    cls._place_initial = _place_initial
-    cls._apply_geometry = _apply_geometry
-    o_logo = getattr(cls, "_draw_logo", None)
-    if o_logo:
-        def _draw_logo(self):
-            if not paint_logo(self.logo, self.S(22), self.t["header_bg"]):
-                o_logo(self)
-        cls._draw_logo = _draw_logo
-
-
-class _Wrap(importlib.abc.Loader):
-    def __init__(self, inner):
-        self.inner = inner
-
-    def create_module(self, spec):
-        return self.inner.create_module(spec) if hasattr(self.inner, "create_module") else None
-
-    def exec_module(self, module):
-        self.inner.exec_module(module)
-        try:
-            patch_panel(module)
-        except Exception as e:                                  # noqa: BLE001
-            log_error("panel patch", e)
-
-
-class _Finder(importlib.abc.MetaPathFinder):
-    def find_spec(self, name, path, target=None):
-        if name != "atelier_panel":
-            return None
-        try:
-            sys.meta_path.remove(self)
-        except ValueError:
-            pass
-        spec = importlib.util.find_spec(name)                   # lets any other patch wrap it too
-        if spec is None or spec.loader is None:
-            return None
-        spec.loader = _Wrap(spec.loader)
-        return spec
-
-
 # =============================================================================
 # Main window
 # =============================================================================
-def _hook_app(m):
-    cls = getattr(m, "AtelierApp", None)
-    if cls is None or getattr(cls, "_atl_polish", False):
-        return
-    cls._atl_polish = True
-    o_logo = cls.draw_logo
-
-    def draw_logo(self):
-        if not paint_logo(self.logo, self.S(30), self.t["header_bg"]):
-            o_logo(self)
-    cls.draw_logo = draw_logo
-
-    o_build = cls.build_ui
-
-    def build_ui(self, *a, **k):
-        res = o_build(self, *a, **k)
-        set_window_icon(self.root)
-        try:
-            for w in self.logo.master.winfo_children():
-                for lab in w.winfo_children() if hasattr(w, "winfo_children") else []:
-                    if str(lab.cget("text")).startswith("CAD vault"):
-                        lab.configure(text=f"CAD vault & part numbering  ·  v{VERSION}")
-        except Exception:                                       # noqa: BLE001
-            pass
-        try:
-            m_ = self.folders_menu
-            for i in range((m_.index("end") or 0) + 1):
-                if m_.type(i) == "command" and "Standard Library" in str(m_.entrycget(i, "label")):
-                    m_.entryconfigure(i, label=LIB_NEW, command=lambda: self.open_folder(m.STANDARD_LIB_DIR))
-        except Exception:                                       # noqa: BLE001
-            pass
-        return res
-    cls.build_ui = build_ui
-
-
 def install(module):
     global E
     E = module
@@ -2405,12 +2263,34 @@ def install(module):
             ORIG[name] = getattr(module, name)
             setattr(module, name, globals()[name])
     for step in (_hook_frames, lambda: _hook_style(module), lambda: _rename_library(module),
-                 lambda: _hook_open(module), _hook_launcher, lambda: _hook_app(module)):
+                 lambda: _hook_open(module)):
         try:
             step()
         except Exception as e:                                  # noqa: BLE001
             log_error("install step", e)
-    if "atelier_panel" in sys.modules:
-        patch_panel(sys.modules["atelier_panel"])
-    else:
-        sys.meta_path.insert(0, _Finder())
+
+
+# Main-window pieces (joined to the window in atelier_pdm.py)
+def wrap_draw_logo(orig):
+    def draw_logo(self):
+        if not paint_logo(self.logo, self.S(30), self.t["header_bg"]):
+            orig(self)
+    return draw_logo
+
+
+def after_build_ui(self):
+    set_window_icon(self.root)
+    try:
+        for w in self.logo.master.winfo_children():
+            for lab in w.winfo_children() if hasattr(w, "winfo_children") else []:
+                if str(lab.cget("text")).startswith("CAD vault"):
+                    lab.configure(text=f"CAD vault & part numbering  ·  v{VERSION}")
+    except Exception:                                       # noqa: BLE001
+        pass
+    try:
+        m_ = self.folders_menu
+        for i in range((m_.index("end") or 0) + 1):
+            if m_.type(i) == "command" and "Standard Library" in str(m_.entrycget(i, "label")):
+                m_.entryconfigure(i, label=LIB_NEW, command=lambda: self.open_folder(E.STANDARD_LIB_DIR))
+    except Exception:                                       # noqa: BLE001
+        pass

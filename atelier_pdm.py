@@ -1,6 +1,8 @@
-"""
-Atelier PDM  -  v2.6
-====================
+r"""
+Atelier PDM  -  main program (atelier_pdm.py)
+=============================================
+The version number lives in atelier_version.py; the release history is in CHANGELOG.md.
+
 v2.6: optional vault encryption (Administration > Security, atelier_secure.py); installer.
 
 v2.5: PhysCAD preview - shows the thumbnail stored inside .physcad files; large thumbnails are
@@ -74,8 +76,10 @@ from datetime import datetime
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 
+from atelier_version import VERSION
+
 APP_NAME = "Atelier PDM"
-APP_VERSION = "2.6"
+APP_VERSION = VERSION
 SINGLE_INSTANCE_PORT = 64738
 
 # =============================================================================
@@ -197,7 +201,11 @@ SKIP_DIRS = {"_History", "_Templates", ".git", "__pycache__", "Manufacturing_Out
 PROTECTED_FOLDERS = {"projects", "_standard_library"}
 INVALID_NAME_CHARS = re.compile(r'[\\/:*?"<>|]')
 SYNC_MARKERS = ("onedrive", "dropbox", "google drive", "googledrive", "my drive", "icloud", "box sync")
-REV_PATTERN = re.compile(r"^[A-Z]-\d{2,}$")
+REV_PATTERN = re.compile(r"^[A-Z]-\d{2,}$")     # classic letter-number style, e.g. A-01
+REV_STYLES = (("letter-number", "Letter-number  ·  A-01, A-02, B-01"),
+              ("number", "Numbers only  ·  1, 2, 3"),
+              ("letter", "Letters only  ·  A, B, C"))
+_MAIN_WINDOW = None                             # the running AtelierApp (set in __init__)
 
 # Numbering
 PROJECT_RE = re.compile(r"^(\d{2,3})_(.+)$")
@@ -451,6 +459,47 @@ class VaultIndex:
                     continue
         self.files, self.folders, self.duplicates = files, folders, dups
         self._sync_records()
+        self.export_status()
+
+    def project_revisions(self):
+        """Revision of each top-level project folder (Administration › Revisions), keyed by folder name."""
+        out = {}
+        try:
+            root = project_root_abs()
+            if os.path.isdir(root):
+                for name in sorted(os.listdir(root)):
+                    if os.path.isdir(os.path.join(root, name)) and not name.startswith((".", "_")):
+                        rev = get_setting(f"proj_rev::{name}", "")
+                        if rev:
+                            out[name] = rev
+        except Exception:                                   # noqa: BLE001 - best effort
+            pass
+        return out
+
+    def export_status(self):
+        """A small JSON at the vault root so add-ons (the PhysCAD plugin) can show vault state
+        without opening the database. .json files are not vault-indexed, so this stays invisible."""
+        try:
+            files = {}
+            for name, info in self.files.items():
+                rec = self.records.get(name) or {}
+                files[name] = {"folder": info.folder,
+                               "revision": rec.get("revision") or "",
+                               "locked_by": rec.get("locked_by") or "",
+                               "is_library": 1 if info.is_library else 0}
+            data = {"app": APP_NAME, "version": VERSION, "written": datetime.now().isoformat(timespec="seconds"),
+                    "user": USER_NAME, "files": files,
+                    "vault": VAULT_DIR, "sandbox": LOCAL_WORKSPACE,
+                    "bridge": os.path.join(LOCAL_WORKSPACE, "_Atelier", "plugin"),
+                    "revision_style": revision_style(), "revisions_enabled": 1 if revisions_enabled() else 0,
+                    "projects": self.project_revisions()}
+            p = os.path.join(VAULT_DIR, "atelier_status.json")
+            tmp = p + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=1)
+            os.replace(tmp, p)
+        except Exception:                                      # best effort - never break a refresh
+            pass
 
     def _sync_records(self):
         with db() as c:
@@ -459,6 +508,7 @@ class VaultIndex:
             for name, info in self.files.items():
                 r = existing.get(name)
                 lib = 1 if info.is_library else 0
+
                 p = parse_pn(os.path.splitext(name)[0])
                 pn = p[3] if p else ""
                 if r is None:
@@ -624,8 +674,57 @@ def parse_structured_name(raw_filename):
     return raw_filename, clean_part_name(base), ext.upper().replace(".", ""), rev_code
 
 
+def revision_style():
+    """The vault's revision style (Administration › Revisions): 'letter-number' (A-01), 'number' (1, 2, 3)
+    or 'letter' (A, B, C). Falls back to letter-number for anything else."""
+    v = get_setting("revision_style", "letter-number")
+    return v if v in ("letter-number", "number", "letter") else "letter-number"
+
+
+def revisions_enabled():
+    """Master switch for up-issuing revisions (Administration › Revisions)."""
+    try:
+        return get_setting("revisions_enabled", "1") == "1"
+    except Exception:                                       # noqa: BLE001
+        return True
+
+
+def valid_rev(s):
+    """Is `s` a well-formed revision in the vault's current style?"""
+    st = revision_style()
+    if st == "number":
+        return bool(re.match(r"^\d{1,4}$", str(s or "").strip()))
+    if st == "letter":
+        return bool(re.match(r"^[A-Z]$", str(s or "").strip()))
+    return bool(REV_PATTERN.match(str(s or "").strip()))
+
+
+def first_rev():
+    """The revision a new part starts on, in the vault's style."""
+    return {"letter-number": "A-01", "number": "1", "letter": "A"}[revision_style()]
+
+
+def rev_hint():
+    """A short 'use this format' message for the current style."""
+    return {"letter-number": "Use the format letter-number, e.g. A-02 or B-01.",
+            "number": "Use a whole number, e.g. 2 or 12.",
+            "letter": "Use a single capital letter, e.g. B."}[revision_style()]
+
+
 def calculate_next_rev(curr_rev, bump_type):
-    m = re.match(r"^([A-Z])-(\d+)$", curr_rev or "")
+    """The suggested next revision, in the vault's current style. bump_type: 'minor' or 'major'.
+    In the number and letter styles there is only one counter, so both bumps give the next value."""
+    st = revision_style()
+    cur = str(curr_rev or "").strip()
+    if st == "number":
+        m = re.match(r"^(\d+)$", cur)
+        return str(int(m.group(1)) + 1) if m else first_rev()
+    if st == "letter":
+        m = re.match(r"^([A-Z])$", cur)
+        if not m:
+            return first_rev()
+        return None if m.group(1) == "Z" else chr(ord(m.group(1)) + 1)
+    m = re.match(r"^([A-Z])-(\d+)$", cur)
     if not m:
         return "A-02" if bump_type == "minor" else "B-01"
     major, minor = m.group(1), int(m.group(2))
@@ -955,6 +1054,7 @@ def check_out(filename, comment=""):
         return "error", f"Check-out of '{filename}' failed and the lock was released: {e}"
 
     log_audit(filename, "Check-Out", rev, comment)
+    INDEX.export_status()
     msg = f"Checked out '{filename}' (Rev {rev})."
     if notes:
         msg += " Note: " + "; ".join(notes) + "."
@@ -1011,6 +1111,7 @@ def check_in(filename, comment=""):
         c.execute("UPDATE files SET locked_by=NULL, hash=?, last_updated=?, folder_path=? "
                   "WHERE filename=? AND locked_by=?", (new_hash, now_ts(), folder, filename, USER_NAME))
     log_audit(filename, "Added to Vault" if first_check_in else "Check-In", rev, comment)
+    INDEX.export_status()
     where = f" into '{folder}'" if first_check_in else ""
     return "ok", f"Checked in '{filename}'{where} (Rev {rev}).{mesh_note}"
 
@@ -1048,10 +1149,11 @@ def break_lock(filename, reason):
             c.execute("DELETE FROM files WHERE filename=? AND locked_by=?", (filename, owner))
     log_audit(filename, "Lock Broken", rec.get("revision"),
               f"Was locked by {owner}. Reason: {reason}. Admin: {ADMIN_SESSION}")
+    INDEX.export_status()
     return "warn", f"Lock on '{filename}' (held by {owner}) was broken. Their unsaved changes were not checked in."
 
 
-def up_issue(filename, new_rev, comment=""):
+def up_issue(filename, new_rev, comment="", bump=None):
     info = INDEX.files.get(filename)
     if not info:
         return "error", f"'{filename}' is not in the vault."
@@ -1060,8 +1162,10 @@ def up_issue(filename, new_rev, comment=""):
     rec = get_record(filename) or {}
     if rec.get("locked_by"):
         return "error", f"'{filename}' is checked out by {rec['locked_by']}. Check it in before up-issuing."
-    if not REV_PATTERN.match(new_rev):
-        return "error", f"'{new_rev}' is not a valid revision (expected e.g. A-02, B-01)."
+    if not revisions_enabled():
+        return "error", "Revisions are switched off for this vault (Administration › Revisions)."
+    if not valid_rev(new_rev):
+        return "error", f"'{new_rev}' doesn't fit this vault's revision style. {rev_hint()}"
     archive_to_history(info.path, filename, new_rev, release=True)
     with db() as c:
         cur = c.execute("UPDATE files SET revision=? WHERE filename=? AND (locked_by IS NULL OR locked_by='')",
@@ -1069,6 +1173,12 @@ def up_issue(filename, new_rev, comment=""):
         if cur.rowcount == 0:
             return "error", f"'{filename}' was checked out by someone else while up-issuing. Try again."
     log_audit(filename, f"Up-Issue ({new_rev})", new_rev, comment)
+    try:
+        import atelier_v210 as _v210
+        if getattr(_v210, "E", None) is not None:
+            _v210.after_file_up_issue(filename, bump)
+    except Exception:                                       # noqa: BLE001 - never break an up-issue
+        pass
     return "ok", f"Up-issued '{filename}' to Rev {new_rev}. Release baseline archived."
 
 
@@ -2300,19 +2410,21 @@ def style_ttk(root, s, t, S):
         s.map(f"{name}.TButton", background=[("disabled", disabled_bg), ("pressed", hover_of(color)),
                                              ("active", hover_of(color))],
               foreground=[("disabled", t["muted_fg"])])
-    # toolbar buttons
-    tool_hover = mix(tb, t["fg"], 0.08)
+    # toolbar buttons - a shade off the toolbar itself, so the rounded shape is visible
+    tool_hover = mix(tb, t["fg"], 0.13)
+    tool_fill = mix(tb, t["fg"], 0.07)
     dim = mix(t["muted_fg"], tb, 0.45)
-    s.configure("Tool.TButton", background=tb, foreground=t["fg"], padding=(S(10), S(6)))
-    s.map("Tool.TButton", background=[("disabled", tb), ("pressed", tool_hover), ("active", tool_hover)],
+    s.configure("Tool.TButton", background=tool_fill, foreground=t["fg"], padding=(S(6), S(4)),
+                font=("Segoe UI", 8))
+    s.map("Tool.TButton", background=[("disabled", tool_fill), ("pressed", tool_hover), ("active", tool_hover)],
           foreground=[("disabled", dim)])
     for name, color in (("ToolAccent", t["accent"]), ("ToolSuccess", t["success"])):
-        s.configure(f"{name}.TButton", background=tb, foreground=color,
-                    padding=(S(10), S(6)), font=("Segoe UI Semibold", 9))
-        s.map(f"{name}.TButton", background=[("disabled", tb), ("pressed", tool_hover),
+        s.configure(f"{name}.TButton", background=tool_fill, foreground=color,
+                    padding=(S(6), S(4)), font=("Segoe UI Semibold", 8))
+        s.map(f"{name}.TButton", background=[("disabled", tool_fill), ("pressed", tool_hover),
                                              ("active", tool_hover)], foreground=[("disabled", dim)])
-    s.configure("Tool.TMenubutton", background=tb, foreground=t["fg"], borderwidth=0,
-                relief="flat", padding=(S(10), S(6)), arrowcolor=t["muted_fg"])
+    s.configure("Tool.TMenubutton", background=tool_fill, foreground=t["fg"], borderwidth=0,
+                relief="flat", padding=(S(6), S(4)), arrowcolor=t["muted_fg"], font=("Segoe UI", 8))
     s.map("Tool.TMenubutton", background=[("active", tool_hover), ("pressed", tool_hover)])
     # header-band widgets
     head_hover = mix(hb, hf, 0.10)
@@ -2333,8 +2445,9 @@ def style_ttk(root, s, t, S):
           bordercolor=[("focus", ha)])
     # misc buttons
     s.configure("Small.TButton", padding=(S(9), S(4)), font=(F, 8))
-    s.configure("Icon.TButton", padding=(S(2), 0), font=(F, 10), background=t["panel_bg"])
-    s.map("Icon.TButton", background=[("active", hover)])
+    s.configure("Icon.TButton", padding=(S(2), 0), font=(F, 10),
+                background=mix(t["panel_bg"], t["fg"], 0.08))
+    s.map("Icon.TButton", background=[("active", mix(t["panel_bg"], t["fg"], 0.16))])
     s.configure("Link.TButton", background=tb, foreground=t["muted_fg"], padding=(S(4), 0), font=(F, 8))
     s.map("Link.TButton", background=[("active", tb)], foreground=[("active", t["accent"])])
     # entries, combos, checkboxes
@@ -2620,6 +2733,8 @@ class AtelierApp:
             pass
 
         self.build_ui()
+        global _MAIN_WINDOW
+        _MAIN_WINDOW = self                    # the bridge (show_app) raises this window
         self.update_identity()
         self.apply_theme()
         self.bind_shortcuts()
@@ -2677,7 +2792,7 @@ class AtelierApp:
             side="left", padx=(S(10), 0))
 
         # Toolbar
-        bar = ttk.Frame(root, style="Toolbar.TFrame", padding=(S(14), S(6)))
+        bar = ttk.Frame(root, style="Toolbar.TFrame", padding=(S(10), S(5)))
         bar.pack(side="top", fill="x")
         self.toolbar = bar
 
@@ -2697,15 +2812,16 @@ class AtelierApp:
         sep()
         tool("checkout", "↓  Check Out", self.action_check_out, "ToolAccent.TButton")
         tool("checkin", "↑  Check In", self.action_check_in, "ToolSuccess.TButton")
-        tool("undo", "↺  Undo Check-Out", self.action_undo)
+        tool("undo", "↺  Undo", self.action_undo)
         sep()
-        tool("open", "◈  Open in CAD", self.action_open)
+        tool("open", "◈  Open", self.action_open)
         sep()
-        tool("minor", "Minor Rev  +01", lambda: self.action_up_issue("minor"))
-        tool("major", "Major Rev  A→B", lambda: self.action_up_issue("major"))
+        tool("split", "⚙  Split", self.action_split_assembly)
+        tool("minor", "Rev +01", lambda: self.action_up_issue("minor"))
+        tool("major", "Rev A→B", lambda: self.action_up_issue("major"))
         tool("history", "☰  History", self.action_history)
         sep()
-        tool("export", "⇪  Export STEP & PDF", self.action_export)
+        tool("export", "⇪  Export", self.action_export)
 
         folders_mb = ttk.Menubutton(bar, text="📂  Folders", style="Tool.TMenubutton")
         folders_mb.pack(side="right")
@@ -2748,6 +2864,7 @@ class AtelierApp:
 
         # -- Folders card
         fcard = ttk.Frame(self.body, style="Card.TFrame", padding=S(10))
+        self._card_frames = [fcard]                        # rounded by atelier_layout.round_cards
         self.body.add(fcard, weight=1)
         fhead = ttk.Frame(fcard, style="Card.TFrame")
         fhead.pack(fill="x", pady=(0, S(6)))
@@ -2767,6 +2884,7 @@ class AtelierApp:
 
         # -- Components card
         gcard = ttk.Frame(self.body, style="Card.TFrame", padding=S(10))
+        self._card_frames.append(gcard)
         self.body.add(gcard, weight=4)
         ghead = ttk.Frame(gcard, style="Card.TFrame")
         ghead.pack(fill="x", pady=(0, S(6)))
@@ -2806,6 +2924,7 @@ class AtelierApp:
         self.body.add(rpanel, weight=0)
 
         pcard = ttk.Frame(rpanel, style="Card.TFrame", padding=S(10))
+        self._card_frames.append(pcard)
         pcard.pack(fill="x")
         phead = ttk.Frame(pcard, style="Card.TFrame")
         phead.pack(fill="x", pady=(0, S(6)))
@@ -2829,6 +2948,7 @@ class AtelierApp:
             side="right", padx=(0, S(6)))
 
         icard = ttk.Frame(rpanel, style="Card.TFrame", padding=S(14))
+        self._card_frames.append(icard)
         icard.pack(fill="both", expand=True, pady=(S(10), 0))
         ttk.Label(icard, text="PROPERTIES", style="CardSection.TLabel").pack(anchor="w")
         self.p_title = ttk.Label(icard, text="No component selected", style="FileTitle.TLabel",
@@ -3051,7 +3171,10 @@ class AtelierApp:
                 counts[info.folder] = counts.get(info.folder, 0) + 1
         total = sum(counts.values())
         tree.insert("", "end", iid="*", text=f"🗄  Vault   {total}", open=True)
+        _vis = _v210.visible_folders()
         for rel in sorted(INDEX.folders, key=str.lower):
+            if _vis is not None and rel not in _vis:
+                continue                     # only CAD folders: projects, library, folders with files
             parts = rel.split(os.sep)
             for i in range(len(parts)):
                 sub = os.sep.join(parts[:i + 1])
@@ -3061,8 +3184,17 @@ class AtelierApp:
                 parent = "*" if i == 0 else "F:" + os.sep.join(parts[:i])
                 n = counts.get(sub, 0)
                 icon, tags = self._folder_icon(sub, parts[i])
-                tree.insert(parent, "end", iid=iid, text=f"{icon}  {parts[i]}" + (f"   {n}" if n else ""),
-                            open=i < 2, tags=tags)
+                label = f"{icon}  {parts[i]}" + (f"   {n}" if n else "")
+                try:                        # top-level project folders show their revision (if on)
+                    _root_parts = [p for p in re.split(r"[\\/]+", PROJECT_ROOT_REL) if p]
+                    if (_v210.pr_on() and i + 1 == len(_root_parts)
+                            and [p.lower() for p in parts[:i + 1]] == [p.lower() for p in _root_parts]):
+                        rev = _v210.get_proj_rev(parts[i])
+                        if rev:
+                            label += f"   ·  {rev}"
+                except Exception:           # noqa: BLE001
+                    pass
+                tree.insert(parent, "end", iid=iid, text=label, open=i < 2, tags=tags)
         target = "*" if self.current_folder == "*" else "F:" + self.current_folder
         if not tree.exists(target):
             target, self.current_folder = "*", "*"
@@ -3121,6 +3253,11 @@ class AtelierApp:
             "cad": cad_label(name),
         }
 
+    def _grid_values(self, r, pn_dash=True):
+        """A row's values in GRID_COLS order, so feature-added columns line up without patching."""
+        return tuple((r.get("pn") or "—") if (key == "pn" and pn_dash) else r.get(key, "")
+                     for key, _label, _width in self.GRID_COLS)
+
     def refresh_grid(self):
         self._search_job = None
         tree = self.grid
@@ -3141,6 +3278,14 @@ class AtelierApp:
                 primaries.append(name)
             else:
                 children.setdefault((info.folder, base), []).append(name)
+        # neutral formats (STEP, IGES) sit under their part, the way the STL does
+        cad_keys = {(INDEX.files[n].folder, os.path.splitext(n)[0].lower()) for n in primaries
+                    if INDEX.files[n].ext in CAD_MODEL_EXTS}
+        for n in [n for n in primaries if INDEX.files[n].ext in NEUTRAL_EXTS
+                  and (INDEX.files[n].folder, os.path.splitext(n)[0].lower()) in cad_keys]:
+            info = INDEX.files[n]
+            children.setdefault((info.folder, os.path.splitext(n)[0].lower()), []).append(n)
+            primaries.remove(n)
         primary_keys = {(INDEX.files[n].folder, os.path.splitext(n)[0].lower()) for n in primaries}
         for key, lst in children.items():          # orphan assets are shown on their own
             if key not in primary_keys:
@@ -3168,8 +3313,7 @@ class AtelierApp:
                 "△" if ext == ".stl" else "◆"
             tags = [r["key"]] + (["odd"] if i % 2 else [])
             iid = tree.insert("", "end", text=f"  {icon}", tags=tags, open=False,
-                              values=(r["pn"] or "—", r["part"], r["cad"], r["name"], r["rev"], r["status"], r["folder"],
-                                      r["modified"]))
+                              values=self._grid_values(r, pn_dash=True))
             self.row_map[iid] = (r["name"], r["name"])
             if r["name"] == self.selected:
                 select_iid = iid
@@ -3178,8 +3322,10 @@ class AtelierApp:
                 for c in sorted(children.get((info.folder, os.path.splitext(r["name"])[0].lower()), [])):
                     cext = os.path.splitext(c)[1].upper().lstrip(".")
                     local = "In sandbox" if os.path.exists(sandbox_path(c)) else "Linked asset"
+                    child = {"pn": "", "part": "", "cad": cad_label(c), "name": c, "rev": f"[{cext}]",
+                             "status": local, "folder": info.folder, "modified": ""}
                     cid = tree.insert(iid, "end", text="    └", tags=["child"] + (["odd"] if i % 2 else []),
-                                      values=("", "", cad_label(c), c, f"[{cext}]", local, info.folder, ""))
+                                      values=self._grid_values(child, pn_dash=False))
                     self.row_map[cid] = (r["name"], c)
 
         scope = "all folders" if (q or folder == "*") else folder
@@ -3287,10 +3433,16 @@ class AtelierApp:
             "major": key == "available",
             "history": bool(f),
             "export": bool(f) and f in INDEX.files and os.path.splitext(f)[1].lower() in CAD_MODEL_EXTS,
+            "split": bool(f) and os.path.splitext(f)[1].lower() == ".sc",
             "save": bool(f) and key not in ("dup", "missing", "lib", None),
         }
         for k, b in self.btn.items():
             b.state(["!disabled"] if can.get(k) else ["disabled"])
+        if not revisions_enabled():                         # the vault's master switch (Administration › Revisions)
+            can["minor"] = can["major"] = False
+            for k in ("minor", "major"):
+                if k in self.btn:
+                    self.btn[k].state(["disabled"])
         if "checkout" in self.btn:
             self.btn["checkout"].configure(text="↓  Sync Library Part" if key == "lib" else "↓  Check Out")
         on = ["!disabled", "!readonly"] if can["save"] else ["disabled"]
@@ -3635,7 +3787,7 @@ class AtelierApp:
         if not f:
             return
         rec = INDEX.records.get(f) or {}
-        curr = rec.get("revision") or "A-01"
+        curr = rec.get("revision") or first_rev()
         default = calculate_next_rev(curr, bump)
         if default is None:
             self.log("Revision Z is the last major revision. Enter a custom revision instead.", "warn")
@@ -3660,8 +3812,8 @@ class AtelierApp:
 
         def validate():
             nr, c = rev_var.get().strip().upper(), com_var.get().strip()
-            if not REV_PATTERN.match(nr):
-                err.configure(text="Use the format letter-number, e.g. A-02 or B-01.")
+            if not valid_rev(nr):
+                err.configure(text=rev_hint())
                 return INVALID
             if nr != default and not c:
                 err.configure(text="You changed the suggested revision, so add a comment.")
@@ -3672,7 +3824,7 @@ class AtelierApp:
         dlg.focus_widget = com_e
         res = dlg.show()
         if res:
-            self.report(self._guard(up_issue, f, res[0], res[1]))
+            self.report(self._guard(up_issue, f, res[0], res[1], bump))
 
     def action_new_from_template(self):
         templates = sorted(f for f in os.listdir(TEMPLATES_DIR) if os.path.isfile(os.path.join(TEMPLATES_DIR, f)))
@@ -4179,6 +4331,83 @@ class AtelierApp:
         ttk.Button(nbar, text="🗂  New project…", style="Accent.TButton",
                    command=lambda: (self.action_new_project(), regrab(), load_projects())).pack(side="right")
 
+        # ---- Revisions
+        rvg = page("  Revisions  ")
+        en = tk.BooleanVar(value=revisions_enabled())
+
+        def set_revisions_enabled(flag):
+            set_setting("revisions_enabled", "1" if flag else "0")
+            log_audit("[settings]", "Revisions On" if flag else "Revisions Off", "", f"by {ADMIN_SESSION}")
+            INDEX.export_status()
+            return "ok", ("Revisions are on." if flag else
+                          "Revisions are off - the Rev buttons are hidden and files keep their revision.")
+
+        def toggle_rev():
+            run(set_revisions_enabled(en.get()), lambda: en.set(revisions_enabled()))
+        ttk.Checkbutton(rvg, text="Enable revisions (the Rev buttons on the toolbar)", variable=en,
+                        command=toggle_rev, style="Dialog.TCheckbutton").pack(anchor="w")
+        ttk.Label(rvg, text="Tick this off if your team works without revision numbers - the Rev buttons "
+                            "disappear and files keep whatever revision they have.",
+                  style="CardMuted.TLabel", wraplength=S(840), justify="left").pack(anchor="w", pady=(S(2), S(10)))
+
+        def set_rev_style(val):
+            set_setting("revision_style", val)
+            log_audit("[settings]", "Revision Style", "", f"{val} by {ADMIN_SESSION}")
+            INDEX.export_status()
+            return "ok", "Revision style saved."
+        ttk.Label(rvg, text="Revision style", style="CardTitle.TLabel").pack(anchor="w")
+        style_var = tk.StringVar(value=dict(REV_STYLES).get(revision_style(), REV_STYLES[0][1]))
+        HINTS = {"letter-number": "Minor up-issue: A-01 → A-02.  Major up-issue: A-02 → B-01.",
+                 "number": "Every up-issue gives the next number: 4 → 5 (minor and major are the same).",
+                 "letter": "Every up-issue gives the next letter: B → C (minor and major are the same)."}
+
+        def on_style(_e=None):
+            val = next((k for k, l in REV_STYLES if l == style_var.get()), "letter-number")
+            if val != revision_style():
+                run(set_rev_style(val), lambda: None)
+            hint.configure(text=HINTS[val])
+        sc = ttk.Combobox(rvg, textvariable=style_var, values=[l for _k, l in REV_STYLES],
+                          state="readonly", width=36)
+        sc.pack(anchor="w", pady=(S(2), S(2)))
+        sc.bind("<<ComboboxSelected>>", on_style)
+        hint = ttk.Label(rvg, text=HINTS[revision_style()], style="CardMuted.TLabel",
+                         wraplength=S(840), justify="left")
+        hint.pack(anchor="w", pady=(0, S(12)))
+
+        def set_pr(key, flag, label):
+            set_setting(key, "1" if flag else "0")
+            log_audit("[settings]", label, "", f"{'On' if flag else 'Off'} by {ADMIN_SESSION}")
+            INDEX.export_status()
+            return "ok", f"{label} " + ("on." if flag else "off.")
+        ttk.Label(rvg, text="Project folders", style="CardTitle.TLabel").pack(anchor="w")
+        pr_on_var = tk.BooleanVar(value=_v210.pr_on())
+
+        def toggle_pr():
+            run(set_pr("project_revisions", pr_on_var.get(), "Project revisions"),
+                lambda: pr_on_var.set(_v210.pr_on()))
+        ttk.Checkbutton(rvg, text="Give each project folder its own revision (shown in the folder tree and "
+                        "the PhysCAD plugin)", variable=pr_on_var, command=toggle_pr,
+                        style="Dialog.TCheckbutton").pack(anchor="w")
+        pr_auto_var = tk.BooleanVar(value=_v210.pr_auto())
+
+        def toggle_pr_auto():
+            run(set_pr("project_auto_revise", pr_auto_var.get(), "Auto-revise projects on check-in"),
+                lambda: None)
+        ttk.Checkbutton(rvg, text="Automatically up-issue the project's revision (minor) on every check-in "
+                        "under it", variable=pr_auto_var, command=toggle_pr_auto,
+                        style="Dialog.TCheckbutton").pack(anchor="w", pady=(S(4), 0))
+        pr_sv_var = tk.BooleanVar(value=_v210.pr_autosave())
+
+        def toggle_pr_sv():
+            run(set_pr("project_autosave_major", pr_sv_var.get(), "Autosave project version on major revision"),
+                lambda: None)
+        ttk.Checkbutton(rvg, text="Automatically save a version of the project folder on a major revision "
+                        "(works with Project version control)", variable=pr_sv_var, command=toggle_pr_sv,
+                        style="Dialog.TCheckbutton").pack(anchor="w")
+        ttk.Label(rvg, text="Per-project history lives in the folder tree: right-click a project folder › "
+                            "Project history… There you can also up-issue a single project.",
+                  style="CardMuted.TLabel", wraplength=S(840), justify="left").pack(anchor="w", pady=(S(2), 0))
+
         # ---- CAD Apps
         cad_pg = page("  CAD Apps  ")
         ttk.Label(cad_pg, text="Where each CAD app is found and what the vault can do with it automatically. "
@@ -4280,6 +4509,8 @@ def enable_dpi_awareness():
 
 def main():
     global _instance_socket
+    import atelier_cam
+    atelier_cam.install(sys.modules[__name__])        # no-op when the launcher has already done this
     try:
         _instance_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         _instance_socket.bind(("127.0.0.1", SINGLE_INSTANCE_PORT))
@@ -4292,6 +4523,7 @@ def main():
     enable_dpi_awareness()
     root = tk.Tk()
     root.withdraw()
+    _ux.prewarm_emoji_fonts(root)                       # pay the emoji font load behind the sign-in dialog
     try:
         init_db()
     except (OSError, sqlite3.Error) as e:
@@ -4306,6 +4538,102 @@ def main():
     root.deiconify()
     AtelierApp(root)
     root.mainloop()
+
+
+# =============================================================================
+# Features
+# =============================================================================
+# Each feature (CAM, themes, numbering scheme, 3D preview, help, release workflow, drawings, ...) lives in its own
+# module as a plain library. This block is the one place they are joined to the main window and its dialogs, once,
+# when this file is loaded. The order below is the order the features were added: for each method, the base
+# version in the class above runs first, then the steps listed here, in order.
+import atelier_cam as _cam                                    # noqa: E402
+import atelier_finder as _finder                              # noqa: E402
+import atelier_themes as _themes                              # noqa: E402
+import atelier_numbering as _numbering                        # noqa: E402
+import atelier_ux as _ux                                      # noqa: E402
+import atelier_pro as _pro                                    # noqa: E402
+import atelier_polish as _polish                              # noqa: E402
+import atelier_guide as _guide                                # noqa: E402
+import atelier_flow as _flow                                  # noqa: E402
+import atelier_access as _access                              # noqa: E402
+import atelier_states as _states                              # noqa: E402
+import atelier_v29 as _v29                                    # noqa: E402
+import atelier_v210 as _v210                                  # noqa: E402
+import atelier_layout as _layout                              # noqa: E402
+
+
+def _after(orig, *steps):
+    """`orig`, then each step (a function of the window), in order."""
+    def wrapper(self, *a, **k):
+        res = orig(self, *a, **k)
+        for step in steps:
+            step(self)
+        return res
+    wrapper.__name__, wrapper.__doc__ = orig.__name__, orig.__doc__
+    return wrapper
+
+
+def _before(orig, *steps):
+    """Each step (a function of the window), in order, then `orig`."""
+    def wrapper(self, *a, **k):
+        for step in steps:
+            step(self)
+        return orig(self, *a, **k)
+    wrapper.__name__, wrapper.__doc__ = orig.__name__, orig.__doc__
+    return wrapper
+
+
+def _refine(orig, *steps):
+    """`orig`'s result for a file, passed through each step in turn (they add columns / status text)."""
+    def wrapper(self, name):
+        r = orig(self, name)
+        for step in steps:
+            r = step(self, name, r)
+        return r
+    wrapper.__name__, wrapper.__doc__ = orig.__name__, orig.__doc__
+    return wrapper
+
+
+_flow.add_state_column(AtelierApp)
+_v210.add_drawing_column(AtelierApp)
+AtelierApp.refresh_grid = _before(AtelierApp.refresh_grid, _v210.before_refresh_grid)
+AtelierApp.show_folder_menu = _v210.wrap_folder_menu(AtelierApp.show_folder_menu)
+AtelierApp.build_ui = _after(AtelierApp.build_ui, _cam.after_build_ui, _ux.after_build_ui, _pro.after_build_ui,
+                             _polish.after_build_ui, _flow.after_build_ui, _access.after_build_ui,
+                             _layout.after_build_ui)
+AtelierApp.update_identity = _after(AtelierApp.update_identity, _themes.after_update_identity,
+                                    _numbering.after_update_identity, _ux.after_update_identity,
+                                    _pro.after_update_identity, _guide.after_update_identity,
+                                    _flow.after_update_identity, _states.after_update_identity,
+                                    _v29.after_update_identity, _layout.after_update_identity)
+AtelierApp.apply_theme = _after(AtelierApp.apply_theme, _ux.after_apply_theme, _v210.after_apply_theme,
+                                _layout.after_apply_theme)
+AtelierApp.refresh_folders = _v210.wrap_refresh_folders(AtelierApp.refresh_folders)
+AtelierApp.draw_logo = _polish.wrap_draw_logo(_ux.wrap_draw_logo(AtelierApp.draw_logo))
+AtelierApp.refresh_grid = _after(_pro.wrap_refresh_grid(_after(AtelierApp.refresh_grid, _cam.after_refresh_grid)),
+                                 _flow.after_refresh_grid, _states.after_refresh_grid, _v29.after_refresh_grid,
+                                 _v210.after_refresh_grid)
+AtelierApp._row_values = _refine(AtelierApp._row_values, _pro.refine_row, _flow.refine_row, _v210.refine_row)
+AtelierApp.update_properties = _after(AtelierApp.update_properties, _pro.after_update_properties)
+AtelierApp.update_action_states = _after(AtelierApp.update_action_states, _pro.after_update_action_states)
+AtelierApp.show_grid_menu = _pro.wrap_grid_menu(_cam.wrap_grid_menu(AtelierApp.show_grid_menu))
+AtelierApp.show_grid_menu = _v210.wrap_grid_menu_split(AtelierApp.show_grid_menu)
+AtelierApp.show_grid_menu = _v210.wrap_grid_menu_chooser(AtelierApp.show_grid_menu)
+AtelierApp.action_split_assembly = _v210.action_split_assembly
+AtelierApp.on_grid_select = _after(AtelierApp.on_grid_select, _flow.after_grid_select)
+AtelierApp.on_grid_double_click = _cam.wrap_double_click(AtelierApp.on_grid_double_click)
+AtelierApp.action_open = _flow.wrap_open(AtelierApp.action_open)
+AtelierApp.action_up_issue = _pro.wrap_up_issue_action(AtelierApp.action_up_issue)
+AtelierApp.action_new_from_template = _guide.wrap_new_from_template(AtelierApp.action_new_from_template)
+AtelierApp.action_export = lambda self: _access.action_export(self)
+
+ThemedDialog.__init__ = _after(ThemedDialog.__init__, _finder.after_dialog_init)
+ThemedDialog.geometry = _finder.dialog_geometry
+ThemedDialog.show = _before(ThemedDialog.show, _v29.before_dialog_show, _access.before_dialog_show)
+
+# The features' own start-up (engine functions they replace, saved settings, tables ...) happens in
+# atelier_cam.install(engine), called by the launcher and by main().
 
 
 # =============================================================================

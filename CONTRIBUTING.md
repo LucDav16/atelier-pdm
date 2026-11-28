@@ -13,5 +13,10 @@ version (shown under the title in the header) and the contents of `%LOCALAPPDATA
    Use a **test vault**, never a real one.
 3. Keep changes small and say what you tested. Open a pull request.
 
-New features are usually best as a new `atelier_<name>.py` module with an `install(module)` function, added to the
-loader at the end of `atelier_cam.py` and to `hiddenimports` in `atelier.spec`.
+New features are usually best as a new `atelier_<name>.py` module with an `install(module)` function, listed in
+`FEATURE_MODULES` in `atelier_cam.py` and in `hiddenimports` in `atelier.spec`. If it adds buttons, menu entries or
+other steps to the main window, add them to the *Features* block at the end of `atelier_pdm.py`.
+
+## Version number
+The version is set in one place: `atelier_version.py`. Change it there (and add a line to `CHANGELOG.md`); the program,
+Help, `build.bat` and the GitHub build all follow it.
