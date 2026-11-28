@@ -127,6 +127,15 @@ physcad.ui.addToolbarButton({
  * plus Atelier PDM's own files: atelier_status.json at the vault root (locks,
  * revisions, and where the plugin bridge is) and the JSON request bridge.
  * ==========================================================================*/
+/* Atelier's own working folders and bookkeeping files are not part of the
+ * design tree, so the panel hides them: any folder starting with "_"
+ * (_Backups, _History, _Standard_Library, _Templates, _ReadOnly, _tmp,
+ * _split_test, _Discarded, _Atelier, ...) and Atelier's status / index and
+ * sidecar files. What is left is what a person browses: project folders and
+ * part files. */
+var HIDDEN_FILES = /^(atelier_status\.json|atelier_status|atelier_index\.db|atelier_index)$/i;
+var HIDDEN_FILE_EXT = /\.(json|db|bak|tmp|log|ini|pyc)$/i;
+
 function atelierEntries(res) {
   /* The guide does not pin down files.list()'s return shape, so accept
    * strings or objects and mark directories defensively. */
@@ -143,7 +152,8 @@ function atelierEntries(res) {
     name = String(name || "");
     if (!name || name.charAt(0) === ".") continue;
     var base = name.split("/").pop().split("\\").pop();
-    if (!dir && base.charAt(0) === ".") continue;
+    if (dir && base.charAt(0) === "_") continue;
+    if (!dir && (HIDDEN_FILES.test(base) || HIDDEN_FILE_EXT.test(base))) continue;
     out.push({ name: name, base: base, dir: dir });
   }
   return out;
@@ -151,6 +161,69 @@ function atelierEntries(res) {
 
 function trimSlash(p) {
   return String(p || "").replace(/[\\/]+$/, "");
+}
+
+/* ============================================================================
+ * Folder approval. PhysCAD only lets a plugin read or write inside folders
+ * the person has approved (physcad.files.pickFolder remembers the choice).
+ * Linking the vault approves the vault folder, but Atelier's plugin bridge
+ * lives next to the vault, in the working folder (...\_Atelier\plugin), so
+ * the first bridge request hits "isn't in a folder approved for this
+ * plugin". When that happens we ask once: the folder the person picks is
+ * remembered by PhysCAD, so this can only ever happen once per folder.
+ * ==========================================================================*/
+function isApprovalError(e) {
+  var m = (e && e.message) || "";
+  return /approved for this plugin/i.test(m);
+}
+
+function folderOf(path) {
+  var norm = String(path || "").replace(/[\\/]+$/, "");
+  var i = Math.max(norm.lastIndexOf("\\"), norm.lastIndexOf("/"));
+  return i > 0 ? norm.slice(0, i) : norm;
+}
+
+/* The folder to suggest: for a bridge path, the working folder that holds
+ * _Atelier (approving it also covers the vault if it lives inside). */
+function suggestFolder(path) {
+  var norm = String(path || "").replace(/[\\/]+$/, "");
+  var m = norm.match(/^(.+)[\\/]_Atelier(?=[\\/]|$)/i);
+  return m ? m[1] : folderOf(path);
+}
+
+/* files.read / files.write / files.list, with a one-time pickFolder retry
+ * when PhysCAD refuses because the folder isn't approved yet. */
+async function fileCall(mode, path, data) {
+  function call() {
+    if (mode === "write") return physcad.files.write(path, data);
+    if (mode === "list") return physcad.files.list(path);
+    return physcad.files.read(path);
+  }
+  try {
+    return await call();
+  } catch (e) {
+    if (!isApprovalError(e)) throw e;
+    var suggest = suggestFolder(path);
+    try {
+      await physcad.ui.toast("PhysCAD needs permission to use " + suggest
+        + " - pick that folder in the next dialog.", "info");
+    } catch (e2) { /* toasts are rate-limited; the dialog still explains */ }
+    var picked = await physcad.files.pickFolder();
+    picked = typeof picked === "string" ? picked : (picked && picked.path) || "";
+    if (!picked) {
+      throw new Error("PhysCAD can't reach " + path + " until its folder is approved."
+        + " Try again and pick " + suggest + " when asked.");
+    }
+    try {
+      return await call();
+    } catch (e3) {
+      if (isApprovalError(e3)) {
+        throw new Error("PhysCAD still can't reach " + path + ". The folder picked ("
+          + picked + ") doesn't contain it. Try again and pick " + suggest + ".");
+      }
+      throw e3;
+    }
+  }
 }
 
 function requestId() {
@@ -166,7 +239,7 @@ function sleep(ms) {
 
 /* Read the vault's status file. Throws if the folder isn't an Atelier vault. */
 async function statusOf(root) {
-  var text = await physcad.files.read(trimSlash(root) + "/atelier_status.json");
+  var text = await fileCall("read", trimSlash(root) + "/atelier_status.json");
   var data;
   try { data = JSON.parse(text); } catch (e) { data = null; }
   if (!data || !data.app) {
@@ -197,6 +270,13 @@ physcad.commands.register({
     if (!p) return { path: "", linked: false };
     var st = await statusOf(p);                     // validates it really is a vault
     await physcad.storage.set("vaultPath", p);
+    /* Make sure the bridge folder is approved too (it lives in Atelier's
+     * working folder, not the vault): listing it asks for permission once,
+     * here during setup, instead of failing on the first real action. */
+    var bridge = bridgeOf(st);
+    if (bridge) {
+      try { await fileCall("list", bridge); } catch (e) { /* Atelier hasn't run yet */ }
+    }
     return { path: p, linked: true, user: st.user || "", written: st.written || "" };
   },
 });
@@ -209,7 +289,7 @@ physcad.commands.register({
   async run(args) {
     var p = (args && args.path) || "";
     if (!p) throw new Error("No folder was given");
-    var res = await physcad.files.list(p);
+    var res = await fileCall("list", p);
     return { path: p, entries: atelierEntries(res) };
   },
 });
@@ -283,7 +363,7 @@ physcad.commands.register({
     if (args.file) req.file = args.file;
     if (args.folder) req.folder = args.folder;
     if (args.reserve) req.reserve = true;
-    await physcad.files.write(bridge + "/requests/" + id + ".json", JSON.stringify(req, null, 1));
+    await fileCall("write", bridge + "/requests/" + id + ".json", JSON.stringify(req, null, 1));
     var respPath = bridge + "/responses/" + id + ".json";
     for (var i = 0; i < 24; i++) {                  // ~8 s, inside the guide's silence limit
       await sleep(350);

@@ -1,4 +1,4 @@
-# Atelier PDM — PhysCAD plugin (v1.1.0)
+# Atelier PDM — PhysCAD plugin (v1.3.0)
 
 A PhysCAD plugin that shows a part's properties (part number, part name,
 description, revision, project) in a right-hand panel, links to your
@@ -49,6 +49,17 @@ The plugin is linked to the vault Atelier is set up with — it does not guess:
 
 If Atelier isn't running, requests time out after ~8 s with "Is the Atelier
 app running on this PC?".
+
+## Folder approval (PhysCAD's rule)
+
+PhysCAD only lets a plugin read or write in folders the person has approved
+with `physcad.files.pickFolder` — the choice is remembered per plugin. The
+vault folder is approved when you link it; Atelier's **plugin bridge** lives
+outside the vault, in the working folder (`…\_Atelier\plugin`), so the first
+bridge call needs one more approval. The plugin handles this itself: when
+PhysCAD refuses a path, it shows a folder dialog asking for the working
+folder (e.g. `C:\Design Files`) and retries. This happens at most once per
+folder, because PhysCAD remembers approved folders per plugin.
 
 ## What works
 
