@@ -334,6 +334,19 @@ impl EntryGuest for Plugin {
                 let msg = resp.get("message").and_then(|v| v.as_str()).unwrap_or("Atelier PDM is in front.").to_string();
                 Ok(json!({ "message": msg }).to_string())
             }
+            "toggle-panel" => {
+                // SolidCraft's plugin API has no hover/auto-hide, so the ribbon's
+                // Panel button collapses the panel into the side and brings it back.
+                let shown = match user_storage::get("panel_shown") {
+                    Ok(Some(v)) => v.trim_matches('"') != "0",
+                    _ => true,
+                };
+                let now = !shown;
+                ui::show_panel(PANEL, now)
+                    .map_err(|e| refused(format!("show-panel: {}", err_msg(e))))?;
+                let _ = user_storage::set("panel_shown", &json!(if now { "1" } else { "0" }).to_string());
+                Ok(json!({ "visible": now }).to_string())
+            }
             other => Err(invalid("entry", format!("Unknown entry '{other}'."))),
         }
     }
