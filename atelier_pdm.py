@@ -493,7 +493,8 @@ class VaultIndex:
                     "vault": VAULT_DIR, "sandbox": LOCAL_WORKSPACE,
                     "bridge": os.path.join(LOCAL_WORKSPACE, "_Atelier", "plugin"),
                     "revision_style": revision_style(), "revisions_enabled": 1 if revisions_enabled() else 0,
-                    "projects": self.project_revisions()}
+                    "projects": self.project_revisions(),
+                    "panel_physcad": "off" if get_setting("panel_physcad", "1") != "1" else "on"}
             p = os.path.join(VAULT_DIR, "atelier_status.json")
             tmp = p + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
@@ -4779,6 +4780,38 @@ class AtelierApp:
                         style="Dialog.TCheckbutton").pack(anchor="w", pady=(S(4), 0))
         ttk.Label(cad_pg, text="On by default. Applies the next time a panel opens; a running panel's pin "
                                "button (or right-click › Auto-hide when the mouse leaves) changes it straight away.",
+                  style="CardMuted.TLabel", wraplength=S(840), justify="left").pack(anchor="w", pady=(S(2), 0))
+
+        def set_panel_switch(key, flag, label):
+            set_setting(key, "1" if flag else "0")
+            log_audit("[settings]", label, "", f"{'On' if flag else 'Off'} by {ADMIN_SESSION}")
+            INDEX.export_status()
+            return "ok", f"{label} " + ("on." if flag else "off.")
+
+        sc_var = tk.BooleanVar(value=(get_setting("panel_solidcraft", "1") == "1"))
+
+        def toggle_sc_panel():
+            run(set_panel_switch("panel_solidcraft", sc_var.get(), "Atelier panel in SolidCraft"),
+                lambda: None)
+        ttk.Checkbutton(cad_pg, text="Enable the Atelier panel in SolidCraft",
+                        variable=sc_var, command=toggle_sc_panel,
+                        style="Dialog.TCheckbutton").pack(anchor="w", pady=(S(14), 0))
+        ttk.Label(cad_pg, text="Off: the panel inside SolidCraft stops listing the vault and says it is "
+                               "switched off here. The ribbon buttons (check out, save to vault, …) keep "
+                               "working, so the plugin itself is not affected.",
+                  style="CardMuted.TLabel", wraplength=S(840), justify="left").pack(anchor="w", pady=(S(2), 0))
+
+        ph_var = tk.BooleanVar(value=(get_setting("panel_physcad", "1") == "1"))
+
+        def toggle_ph_panel():
+            run(set_panel_switch("panel_physcad", ph_var.get(), "Atelier panel in PhysCAD"),
+                lambda: None)
+        ttk.Checkbutton(cad_pg, text="Enable the Atelier panel in PhysCAD",
+                        variable=ph_var, command=toggle_ph_panel,
+                        style="Dialog.TCheckbutton").pack(anchor="w", pady=(S(4), 0))
+        ttk.Label(cad_pg, text="Off: the panel inside PhysCAD greys its buttons and says it is switched off "
+                               "here (it reads this switch from the vault's status file, so it notices within "
+                               "about 20 seconds).",
                   style="CardMuted.TLabel", wraplength=S(840), justify="left").pack(anchor="w", pady=(S(2), 0))
 
         # ---- Local files

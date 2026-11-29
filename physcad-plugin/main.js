@@ -336,7 +336,8 @@ physcad.commands.register({
     return { written: data.written || "", user: data.user || "", files: data.files || {},
              vault: data.vault || root, sandbox: data.sandbox || "", bridge: bridgeOf(data),
              projects: data.projects || {}, revision_style: data.revision_style || "",
-             revisions_enabled: data.revisions_enabled !== 0 };
+             revisions_enabled: data.revisions_enabled !== 0,
+             panel_physcad: data.panel_physcad || "on" };
   },
 });
 

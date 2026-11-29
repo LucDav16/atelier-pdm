@@ -771,6 +771,9 @@ def handle_request(req):
         return {"ok": True, "message": f"Atelier PDM {VERSION}", "user": user(),
                 "vault": E.VAULT_DIR, "sandbox": E.LOCAL_WORKSPACE, "bridge": bridge_dir()}
     if action == "list":
+        if setting("panel_solidcraft", "1") != "1":
+            return {"ok": False,
+                    "message": "The Atelier panel is switched off in Atelier PDM (Administration › CAD Apps)."}
         # The SolidCraft plugin has no folder-listing of its own (its files grants
         # are read/write only), so it browses the vault through this action.
         folder = req.get("folder") or ""

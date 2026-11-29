@@ -34,6 +34,7 @@ var vaultPath = "";          // the linked vault folder
 var vaultFolder = "";        // the folder currently shown
 var statusFiles = {};        // filename -> {folder, revision, locked_by} from the status file
 var statusUser = "";
+var panelSwitch = "on";      // "off" when the PhysCAD panel is switched off in Atelier › Administration › CAD Apps
 var selected = "";           // the vault file name clicked in the list
 var expanded = {};           // group stem -> true while expanded
 
@@ -148,11 +149,12 @@ function stemOf(base) {
 
 function updateButtons() {
   var st = selected ? fileState(selected) : null;
-  btnOpen.disabled = !selected;
-  btnOut.disabled = !(selected && (!st || !st.locked));
-  btnIn.disabled = !(selected && st && st.locked === "mine");
-  btnUndo.disabled = !(selected && st && st.locked === "mine");
-  btnSaveChanges.disabled = !openPartMatch();
+  var off = panelSwitch === "off";   // switched off in Atelier: Administration › CAD Apps
+  btnOpen.disabled = off || !selected;
+  btnOut.disabled = off || !(selected && (!st || !st.locked));
+  btnIn.disabled = off || !(selected && st && st.locked === "mine");
+  btnUndo.disabled = off || !(selected && st && st.locked === "mine");
+  btnSaveChanges.disabled = off || !openPartMatch();
   fileNote.textContent = selected
     ? selected + " — " + ((st && st.text) || "state unknown")
     : "";
@@ -202,11 +204,18 @@ async function loadStatus() {
     var s = await physcad.commands.run("atelier_readStatus", { path: vaultPath });
     statusFiles = s.files || {};
     statusUser = s.user || "";
-    vaultNote.textContent = "Linked · last refresh " + (s.written || "?")
-      + (s.user ? " · you: " + s.user : "");
+    panelSwitch = (s.panel_physcad === "off") ? "off" : "on";
+    if (panelSwitch === "off") {
+      vaultNote.textContent = "The Atelier panel is switched off in Atelier PDM (Administration › CAD Apps).";
+    } else {
+      vaultNote.textContent = "Linked · last refresh " + (s.written || "?")
+        + (s.user ? " · you: " + s.user : "");
+    }
   } catch (e) {
+    panelSwitch = "on";
     vaultNote.textContent = (e && e.message) ? e.message : "No Atelier PDM status file found here.";
   }
+  updateButtons();
 }
 
 /* Files of one folder, grouped by part like Atelier's tree: every file that shares its
@@ -396,6 +405,10 @@ document.addEventListener("click", function (e) {
 
 async function act(action, quiet) {
   if (!selected) return;
+  if (panelSwitch === "off") {
+    fileNote.textContent = "The Atelier panel is switched off in Atelier PDM (Administration › CAD Apps).";
+    return;
+  }
   try {
     fileNote.textContent = "Asking Atelier to " + action.replace("_", " ") + "…";
     var r = await physcad.commands.run("atelier_request",
