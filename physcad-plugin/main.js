@@ -402,20 +402,23 @@ physcad.commands.register({
   },
 });
 
-/* Command: save the open document into the vault as a new numbered part.
- * Reserves the next part number in the folder, asks PhysCAD to save the
- * document into Atelier's working folder under that number, then asks
- * Atelier to add it to the vault, checked out to the person. */
+/* Command: save the open document into the vault as a new numbered part -
+ * with no Save dialog. PhysCAD's document.getJson returns the exact contents
+ * of a .physcad file, and the vault folder is one the person approved (the
+ * panel browses it), so the plugin can ask Atelier for the next part number,
+ * write the numbered file straight into that folder with physcad.files.write,
+ * and let Atelier register it checked out to the person. If document.getJson
+ * isn't available (an older PhysCAD), it falls back to PhysCAD's own Save As
+ * dialog and files whatever was saved there. */
 physcad.commands.register({
   id: "atelier_saveToVault",
   title: "Atelier PDM: Save document to vault",
-  description: "Save the open document into the vault: reserve the next part number, save the file and add it to the vault, checked out to you.",
+  description: "Save the open document into the vault: Atelier gives it the next part number in the folder being browsed and adds it to the vault, checked out to you. No Save dialog.",
   params: {
     type: "object",
     properties: {
       vaultPath: { type: "string" },
       folder: { type: "string" },
-      partName: { type: "string" },
       description: { type: "string" },
     },
     required: ["vaultPath", "folder"],
@@ -426,33 +429,75 @@ physcad.commands.register({
     if (!root) throw new Error("Link the panel to your Atelier PDM vault first.");
     var folder = trimSlash(args && args.folder);
     if (!folder) throw new Error("Browse into a project's Parts or Assemblies folder first, then save.");
-    var partName = String((args && args.partName) || "")
-      .replace(/[\\/:*?"<>|]/g, " ").replace(/\s+/g, " ").trim();
-    if (!partName) throw new Error("Type a part name first, then save.");
-    var st = await statusOf(root);
-    var sandbox = trimSlash(st.sandbox || "");
-    if (!sandbox) {
-      throw new Error("Atelier's status file doesn't say where its working folder is. Open Atelier PDM "
-        + "once so it refreshes, then try again.");
-    }
-    /* 1. Reserve the next part number in that folder. */
-    var num = await askAtelier(root, { action: "next_number", folder: folder, reserve: true, app: "physcad" });
-    var pn = (num && num.number) || "";
-    if (!pn) throw new Error("Atelier didn't return a part number.");
-    /* 2. Ask PhysCAD to save the document under that number. */
-    var target = sandbox + (sandbox.indexOf("\\") >= 0 ? "\\" : "/") + pn + " " + partName + ".physcad";
+    await statusOf(root);                       // fails early if the link is stale
+    /* The folder the panel passes is inside the vault; make it vault-relative. */
+    var rel = folder.toLowerCase().indexOf(root.toLowerCase()) === 0
+      ? folder.slice(root.length).replace(/^[\\/]+/, "") : folder;
+    if (!rel) throw new Error("Browse into a project's Parts or Assemblies folder first, then save.");
+
+    /* 1. The exact .physcad contents of the open document. */
+    var json = "", haveJson = false;
     try {
-      await physcad.commands.run("document.saveAs", { path: target });
-    } catch (e) {
-      throw new Error("PhysCAD couldn't save the document to " + target + " ("
-        + ((e && e.message) || e) + "). The part number " + pn + " was reserved for it.");
+      var raw = await physcad.commands.run("document.getJson", {});
+      if (typeof raw === "string" && raw) { json = raw; haveJson = true; }
+      else if (raw && typeof raw === "object") { json = JSON.stringify(raw); haveJson = true; }
+    } catch (e) { /* an older PhysCAD: fall back to the Save As dialog below */ }
+
+    if (haveJson) {
+      /* 2. The next part number in this folder (peeked, not reserved: the
+       * name is only burned into the vault when Atelier registers the file). */
+      var num = await askAtelier(root, { action: "next_number", folder: rel });
+      var pn = String((num && num.number) || "").trim();
+      if (!pn) throw new Error("Atelier didn't return a part number for that folder.");
+      /* 3. The file name: "<number> <document name>.physcad". */
+      var doc = null;
+      try { doc = await physcad.model.document(); } catch (e2) { doc = null; }
+      var docName = String((doc && (doc.name || doc.partName)) || "")
+        .replace(/[\\/:*?"<>|]+/g, "-").trim() || "Untitled";
+      var sep = root.indexOf("\\") >= 0 ? "\\" : "/";
+      var fname = pn + " " + docName + ".physcad";
+      var target = root + sep + rel.split(/[\\/]/).join(sep) + sep + fname;
+      /* 4. Write it straight into the vault folder (approved when the panel
+       * linked - if not, fileCall asks once). */
+      await fileCall("write", target, json);
+      /* 5. Atelier registers it in the vault, checked out to you. */
+      var out = await askAtelier(root, {
+        action: "save_to_vault", file: target, folder: rel, checkout: true,
+        description: String((args && args.description) || ""), app: "physcad",
+      });
+      if (out && out.ok === false) {
+        throw new Error(out.message || "Atelier couldn't add the file to the vault.");
+      }
+      return { file: target, message: (out && out.message)
+        || ("Saved '" + fname + "' into the vault.") };
     }
-    /* 3. Ask Atelier to add it to the vault, checked out to you. */
-    var out = await askAtelier(root, {
-      action: "save_to_vault", file: target, folder: folder, checkout: true,
+
+    /* Fallback: PhysCAD's own Save As dialog; it answers with the saved path. */
+    try {
+      await physcad.ui.toast("PhysCAD will ask where to save. Any name works - "
+        + "Atelier numbers the file when it goes into the vault.", "info");
+    } catch (e3) { /* toasts are rate-limited; the dialog explains */ }
+    var saved = null;
+    try {
+      saved = await physcad.commands.run("document.saveAs", {});
+    } catch (e4) {
+      throw new Error("PhysCAD couldn't start the save (" + ((e4 && e4.message) || e4) + ").");
+    }
+    var savedPath = "";
+    if (typeof saved === "string") savedPath = saved;
+    else if (saved && typeof saved === "object") {
+      for (var k in saved) {
+        if (typeof saved[k] === "string" && /\.physcad$/i.test(saved[k])) { savedPath = saved[k]; break; }
+      }
+    }
+    if (!savedPath) throw new Error("The save was canceled, so nothing went into the vault.");
+    /* Atelier numbers it and adds it to the vault, checked out to you. */
+    var out2 = await askAtelier(root, {
+      action: "save_to_vault", file: savedPath, folder: rel, checkout: true,
       description: String((args && args.description) || ""), app: "physcad",
     });
-    return { number: pn, file: target, message: (out && out.message)
-      || ("Saved as '" + pn + " " + partName + ".physcad' and checked out to you.") };
+    return { file: savedPath, message: (out2 && out2.message)
+      || ("Saved '" + savedPath.split("/").pop().split("\\").pop() + "' into the vault.") };
   },
 });
+

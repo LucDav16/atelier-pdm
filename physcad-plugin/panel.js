@@ -380,22 +380,16 @@ async function nextNumber(reserve) {
 
 /* ------------------------------------------------------ save into the vault */
 
-/* Saves the open document into the vault: the plugin reserves the next part
- * number in the folder being browsed, asks PhysCAD to save the document into
- * Atelier's working folder under that number, and Atelier adds it to the
- * vault, checked out to you. */
+/* Saves the open document into the vault with no Save dialog: Atelier gives
+ * it the next part number in the folder being browsed, the plugin writes the
+ * file straight into that vault folder, and Atelier registers it checked out
+ * to you. */
 async function saveToVault() {
   if (!vaultPath || !vaultFolder) return;
-  var part = inputs.partName.value.trim();
-  if (!part) {
-    folderNote.textContent = "Type a part name first, then Save to vault.";
-    return;
-  }
   try {
-    folderNote.textContent = "Reserving a number and saving…";
+    folderNote.textContent = "Saving into the vault…";
     var r = await physcad.commands.run("atelier_saveToVault",
-      { vaultPath: vaultPath, folder: vaultFolder, partName: part,
-        description: inputs.description.value });
+      { vaultPath: vaultPath, folder: vaultFolder, description: inputs.description.value });
     folderNote.textContent = (r && r.message) || "";
     await physcad.ui.toast((r && r.message) || "Saved into the vault.", "success");
     await refreshVault();

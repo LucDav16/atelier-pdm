@@ -79,10 +79,12 @@ folder, because PhysCAD remembers approved folders per plugin.
   Assemblies) folder and click **Next part number** to preview the next
   number from the vault's numbering scheme, or **Reserve it** to allocate it
   for real. The number is filled into the Part number field.
-- **Save to vault** — click **Save to vault** (with a part name typed in) and
-  the panel reserves the next part number, asks PhysCAD to save the document
-  into Atelier's working folder under that number (`document.saveAs`), and
-  Atelier adds it to the vault, checked out to you.
+- **Save to vault** — click **Save to vault** and the document is saved
+  straight into the folder being browsed with no Save dialog: Atelier gives
+  the file the next part number in that folder, the plugin writes it into the
+  vault (an approved folder) and Atelier registers it and checks it out to
+  you. On an older PhysCAD without `document.getJson`, PhysCAD's own Save As
+  dialog asks where to save instead, and Atelier files whatever is saved.
 - **Open knows where it is** — files opened from the panel open in PhysCAD
   (STEP and other neutral formats too), not whatever the Windows file
   association picks.
@@ -108,8 +110,9 @@ folder, because PhysCAD remembers approved folders per plugin.
 - `physcad.ui.openPanel(id)` / `physcad.ui.toast(text, kind)`
 - `physcad.model.document()` — reading the document (documented; return shape
   not specified in the guide)
-- `physcad.commands.run("document.saveAs", { path })` — saving the open
-  document into Atelier's working folder (a PhysCAD host command)
+- `physcad.commands.run("document.getJson", {})` — the exact .physcad
+  contents of the open document, so Save to vault needs no Save dialog
+  (a PhysCAD host command; `document.saveAs` is the fallback on older builds)
 - `physcad.storage.get/set` — persistence
 - `physcad.files.read/write/list/pickFolder` — vault files and the bridge
 - `physcad.events.on("documentOpened" | "documentSaved", fn)`
