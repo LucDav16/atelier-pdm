@@ -1,7 +1,7 @@
 {
   "id": "com.atelier.pdm",
   "name": "Atelier PDM",
-  "version": "1.5.2",
+  "version": "1.6.0",
   "author": "Atelier",
   "description": "Links to your Atelier PDM vault: part properties, open files, check out and in, next part number.",
   "apiVersion": 1,

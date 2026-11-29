@@ -399,6 +399,7 @@ physcad.commands.register({
       file: { type: "string" },
       folder: { type: "string" },
       reserve: { type: "boolean" },
+      noLaunch: { type: "boolean" },
     },
     required: ["vaultPath", "action"],
     additionalProperties: false,
@@ -410,10 +411,71 @@ physcad.commands.register({
     if (args.file) req.file = args.file;
     if (args.folder) req.folder = args.folder;
     if (args.reserve) req.reserve = true;
+    if (args.noLaunch) req.no_launch = true;
     req.app = "physcad";      // open STEP/STL copies in PhysCAD, not another program
     return askAtelier(root, req);
   },
 });
+
+/* Command: save the open document over a part that is checked out to you -
+ * same file, same part number, no new number is spent. The plugin writes the
+ * document's JSON straight into the vault copy and Atelier refreshes its
+ * records (hash, sandbox copy, audit trail) around it. */
+physcad.commands.register({
+  id: "atelier_saveOver",
+  title: "Atelier PDM: Save changes to the checked-out part",
+  description: "Write the open document over a vault part that is checked out to you (same file, same part number).",
+  params: {
+    type: "object",
+    properties: {
+      vaultPath: { type: "string" },
+      file: { type: "string" },
+    },
+    required: ["vaultPath", "file"],
+    additionalProperties: false,
+  },
+  async run(args) {
+    var root = trimSlash(args && args.vaultPath);
+    var rel = trimSlash((args && args.file) || "");
+    if (!root || !rel) throw new Error("Select the part in the vault list first.");
+    await statusOf(root);                       // fails early if the link is stale
+    var sep = root.indexOf("\\") >= 0 ? "\\" : "/";
+    var target = root + sep + rel.split(/[\\/]/).join(sep);
+    var json = await documentJson();
+    if (!json) {
+      throw new Error("PhysCAD couldn't read the open document as JSON. Save it with PhysCAD's own Save, then use Check in.");
+    }
+    await fileCall("write", target, json);
+    var out = await askAtelier(root, { action: "save_over", file: rel.split(/[\\/]/).pop() });
+    if (out && out.ok === false) {
+      throw new Error(out.message || "Atelier couldn't record the save.");
+    }
+    return { file: target, message: (out && out.message) || "Changes saved into the vault." };
+  },
+});
+
+/* The exact .physcad contents of the open document. document.getJson answers
+ * { json: "<the document as JSON>" } - unwrap it; a bare string or a plain
+ * document object is accepted too. Returns "" when it isn't available or
+ * doesn't look like a .physcad document. */
+async function documentJson() {
+  var json = "";
+  try {
+    var raw = await physcad.commands.run("document.getJson", {});
+    if (typeof raw === "string" && raw) { json = raw; }
+    else if (raw && typeof raw === "object") {
+      var inner = raw.json;
+      if (typeof inner !== "string" || !inner) inner = raw.document || raw.doc || raw.data;
+      if (typeof inner === "string" && inner) { json = inner; }
+      else if (raw.format || raw.features || raw.components) {
+        json = JSON.stringify(raw);                      // already a document
+      }
+    }
+  } catch (e) { /* an older PhysCAD: nothing we can read */ }
+  /* Safety: only accept something that really is a .physcad document. */
+  if (!/^\s*\{/.test(json) || json.indexOf('"format"') < 0) return "";
+  return json;
+}
 
 /* Command: save the open document into the vault as a new numbered part -
  * with no Save dialog. PhysCAD's document.getJson returns the exact contents
@@ -449,24 +511,9 @@ physcad.commands.register({
       ? folder.slice(root.length).replace(/^[\\/]+/, "") : folder;
     if (!rel) throw new Error("Browse into a project's Parts or Assemblies folder first, then save.");
 
-    /* 1. The exact .physcad contents of the open document.
-     * document.getJson answers { json: "<the document as JSON>" } - unwrap
-     * it; a bare string or a plain document object is accepted too. */
-    var json = "", haveJson = false;
-    try {
-      var raw = await physcad.commands.run("document.getJson", {});
-      if (typeof raw === "string" && raw) { json = raw; haveJson = true; }
-      else if (raw && typeof raw === "object") {
-        var inner = raw.json;
-        if (typeof inner !== "string" || !inner) inner = raw.document || raw.doc || raw.data;
-        if (typeof inner === "string" && inner) { json = inner; haveJson = true; }
-        else if (raw.format || raw.features || raw.components) {
-          json = JSON.stringify(raw); haveJson = true;   // already a document
-        }
-      }
-    } catch (e) { /* an older PhysCAD: fall back to the Save As dialog below */ }
-    /* Safety: only write something that really is a .physcad document. */
-    if (haveJson && (!/^\s*\{/.test(json) || json.indexOf('"format"') < 0)) haveJson = false;
+    /* 1. The exact .physcad contents of the open document. */
+    var json = await documentJson();
+    var haveJson = !!json;
 
     if (haveJson) {
       /* 2. The next part number in this folder (peeked, not reserved: the

@@ -886,6 +886,47 @@ def handle_request(req):
     name = _vault_name(target)
     if not name:
         return {"ok": False, "message": f"'{os.path.basename(target)}' isn't in the vault. Use Save to Vault first."}
+    if action == "part_info":
+        rec = E.get_record(name) or {}
+        return {"ok": True, "file": name,
+                "part_name": rec.get("part_name") or "", "part_number": rec.get("part_number") or "",
+                "description": rec.get("description") or "", "revision": rec.get("revision") or "",
+                "folder": rec.get("folder_path") or "", "locked_by": rec.get("locked_by") or ""}
+    if action == "save_over":
+        # The plugin has already written the new contents into the vault copy
+        # (it is checked out to you): refresh the bookkeeping around it.
+        rec = E.get_record(name) or {}
+        if rec.get("locked_by") != E.USER_NAME:
+            return {"ok": False, "message": f"'{name}' isn't checked out to you, so it can't be saved over. "
+                                            "Check it out first."}
+        try:
+            E.INDEX.refresh()
+        except Exception:                                       # noqa: BLE001
+            pass
+        info = E.INDEX.files.get(name)
+        vault_path = info.path if info else None
+        if not vault_path or not os.path.isfile(vault_path):
+            return {"ok": False, "message": f"The vault copy of '{name}' is missing."}
+        try:
+            new_hash = E.get_file_hash(vault_path)
+            with E.db() as c:
+                c.execute("UPDATE files SET hash=?, last_updated=? WHERE filename=?",
+                          (new_hash, E.now_ts(), name))
+            local = E.sandbox_path(name)
+            E.safe_copy(vault_path, local)          # keep the sandbox copy in step
+            stl = os.path.splitext(vault_path)[0] + ".stl"
+            if os.path.exists(stl) and os.path.getmtime(stl) > os.path.getmtime(vault_path) + 1:
+                E.safe_copy(stl, os.path.splitext(local)[0] + ".stl")
+        except Exception as e:                                  # noqa: BLE001
+            log_error("plugin save_over")
+            return {"ok": False, "message": f"Saved, but Atelier couldn't update its records: {e}"}
+        E.log_audit(name, "Saved from Plugin", rec.get("revision") or "", "Vault copy updated by the PhysCAD plugin")
+        try:
+            E.INDEX.export_status()
+        except Exception:                                       # noqa: BLE001
+            pass
+        return {"ok": True, "file": name,
+                "message": f"Saved changes to '{name}' (Rev {rec.get('revision') or 'A-01'}). Still checked out to you."}
     if action == "open":
         prefer = req.get("app") or ""               # e.g. the PhysCAD plugin asks for PhysCAD
         if prefer not in getattr(E, "CAD_APPS", {}):
@@ -902,9 +943,20 @@ def handle_request(req):
             except Exception:                                   # noqa: BLE001
                 log_error("plugin open sandbox copy")
         if key in ("mine", "new", "lib") and os.path.exists(E.sandbox_path(name)):
+            if req.get("no_launch"):        # the plugin opens the copy itself (document.open)
+                return {"ok": True, "file": name, "mode": "edit",
+                        "path": os.path.abspath(E.sandbox_path(name)),
+                        "message": f"'{name}' is yours - opening your editable copy."}
             res = E.open_in_cad(name, prefer or None)
             return {"ok": res[0] == "ok", "message": res[1], "file": name,
                     "mode": "edit" if res[0] == "ok" else ""}
+        if req.get("no_launch"):
+            info = E.INDEX.files.get(name)
+            if info and os.path.isfile(info.path):
+                return {"ok": True, "file": name, "mode": "readonly",
+                        "path": os.path.abspath(info.path),
+                        "message": f"Opening '{name}' as a reference copy. Check it out before making changes."}
+            return {"ok": False, "message": f"Check the file out first, then open it."}
         fl = sys.modules.get("atelier_flow")
         if fl is None or not hasattr(fl, "open_readonly"):
             return {"ok": False, "message": "Check the file out first, then open it."}

@@ -28,6 +28,7 @@ var btnOpen = document.getElementById("openFile");
 var btnOut = document.getElementById("checkOut");
 var btnIn = document.getElementById("checkIn");
 var btnUndo = document.getElementById("undoCO");
+var btnSaveChanges = document.getElementById("saveChanges");
 
 var vaultPath = "";          // the linked vault folder
 var vaultFolder = "";        // the folder currently shown
@@ -114,6 +115,7 @@ function selectRow(d, name) {
     return;
   }
   selected = name;
+  fillFromVault();               // show the part's metadata from the vault
   updateButtons();
 }
 
@@ -150,9 +152,46 @@ function updateButtons() {
   btnOut.disabled = !(selected && (!st || !st.locked));
   btnIn.disabled = !(selected && st && st.locked === "mine");
   btnUndo.disabled = !(selected && st && st.locked === "mine");
+  btnSaveChanges.disabled = !openPartMatch();
   fileNote.textContent = selected
     ? selected + " — " + ((st && st.text) || "state unknown")
     : "";
+}
+
+/* The .physcad vault file (name only) the open document belongs to: its stem
+ * is what the panel's fields describe. null when nothing matches. */
+function openPartMatch() {
+  var pn = inputs.partNumber.value.trim(), nm = inputs.partName.value.trim();
+  var stems = [];
+  var joined = (pn + " " + nm).trim().toLowerCase();
+  if (joined) stems.push(joined);
+  if (nm) stems.push(nm.toLowerCase());
+  if (!stems.length) return null;
+  for (var k in statusFiles) {
+    if (!/\.physcad$/i.test(k)) continue;
+    if (stems.indexOf(k.replace(/\.[^.]+$/, "").toLowerCase()) >= 0) return k;
+  }
+  return null;
+}
+
+/* Fill the fields from the vault's record of the selected part (Atelier's
+ * bridge answers part_info), so selecting a row shows its real metadata. */
+async function fillFromVault() {
+  if (!selected || !vaultPath) return;
+  try {
+    var r = await physcad.commands.run("atelier_request",
+      { vaultPath: vaultPath, action: "part_info", file: selected });
+    if (r && r.ok !== false) {
+      inputs.partNumber.value = r.part_number || "";
+      inputs.partName.value = r.part_name || stemOf(selected.split(/[\\/]/).pop());
+      inputs.description.value = r.description || "";
+      inputs.revision.value = r.revision || "";
+      var folder = String(r.folder || "");
+      var segs = folder.split(/[\\/]/);
+      inputs.project.value = (/^projects$/i.test(segs[0] || "") && segs[1]) ? segs[1] : (segs[0] || "");
+    }
+  } catch (e) { /* keep whatever is in the fields */ }
+  updateButtons();
 }
 
 async function loadStatus() {
@@ -226,13 +265,17 @@ function renderFiles(files) {
   }
 }
 
-async function browse(p) {
+async function browse(p, quiet) {
   if (!p) return;
   try {
-    vaultList.textContent = "Reading…";
+    if (!quiet) vaultList.textContent = "Reading…";
     var res = await physcad.commands.run("atelier_listFolder", { path: p });
     vaultFolder = res.path || p;
     vaultPathLabel.textContent = vaultFolder;
+    /* Remember where the person browsed to, so the panel reopens there. */
+    if (vaultFolder !== vaultPath) {
+      try { await physcad.storage.set("vaultFolder", vaultFolder); } catch (e2) { /* best effort */ }
+    }
     vaultList.textContent = "";
     var up = parentPath(vaultFolder);
     if (up && up.indexOf(rootNorm()) === 0) {
@@ -273,7 +316,7 @@ function showLinked(on) {
   gearMenu.querySelector("#mRelink").textContent = on ? "Change vault…" : "Link to Atelier…";
 }
 
-async function refreshVault() {
+async function refreshVault(quiet) {
   if (!vaultPath) {
     showLinked(false);
     updateButtons();
@@ -282,7 +325,7 @@ async function refreshVault() {
   showLinked(true);
   vaultPathLabel.textContent = vaultPath;
   await loadStatus();
-  await browse(vaultFolder || vaultPath);
+  await browse(vaultFolder || vaultPath, quiet);
 }
 
 async function pickVault() {
@@ -365,6 +408,68 @@ async function act(action, quiet) {
   }
 }
 
+/* Open: Atelier prepares the copy (check-out, sandbox copy) and hands back
+ * the path; the plugin then loads it into this running PhysCAD with
+ * document.open {path} — Atelier launching PhysCAD.exe can't reach an app
+ * that is already running. */
+async function openSelected() {
+  if (!selected) return;
+  try {
+    fileNote.textContent = "Opening…";
+    var r = await physcad.commands.run("atelier_request",
+      { vaultPath: vaultPath, action: "open", file: selected, noLaunch: true });
+    if (r && r.ok === false) {
+      fileNote.textContent = r.message || "";
+      await physcad.ui.toast(r.message || "Atelier couldn't open that.", "error");
+      return;
+    }
+    var opened = false;
+    if (r && r.path) {
+      try {
+        await physcad.commands.run("document.open", { path: r.path });
+        opened = true;
+      } catch (e2) { /* older PhysCAD without a path-arg open: fall through */ }
+    }
+    if (!opened) {
+      /* Fallback: let Atelier launch the program (works when PhysCAD is closed). */
+      var r2 = await physcad.commands.run("atelier_request",
+        { vaultPath: vaultPath, action: "open", file: selected });
+      fileNote.textContent = (r2 && r2.message) || "";
+    } else {
+      fileNote.textContent = (r && r.message) || "Opened.";
+    }
+    await physcad.ui.toast(opened ? "Opened in PhysCAD." : ((r && r.message) || "Opened."), "success");
+    await refreshVault();
+    await fillFromVault();
+  } catch (e) {
+    fileNote.textContent = (e && e.message) || "Atelier couldn't open that.";
+    await physcad.ui.toast((e && e.message) || "Atelier couldn't open that.", "error");
+  }
+}
+
+/* Save the open document over the part it belongs to (checked out to you):
+ * same file, same part number - no new number is spent. */
+async function saveChanges() {
+  var match = openPartMatch();
+  if (!match) {
+    await physcad.ui.toast("This document doesn't match a vault part that is checked out to you.", "warning");
+    return;
+  }
+  try {
+    folderNote.textContent = "Saving changes into the vault…";
+    var rec = statusFiles[match] || {};
+    var rel = rec.folder ? joinPath(rec.folder, match) : match;
+    var r = await physcad.commands.run("atelier_saveOver",
+      { vaultPath: vaultPath, file: rel });
+    folderNote.textContent = (r && r.message) || "";
+    await physcad.ui.toast((r && r.message) || "Changes saved into the vault.", "success");
+    await refreshVault();
+  } catch (e) {
+    folderNote.textContent = "";
+    await physcad.ui.toast((e && e.message) || "Couldn't save the changes.", "error");
+  }
+}
+
 /* ------------------------------------------------------- part numbering */
 
 async function nextNumber(reserve) {
@@ -411,6 +516,15 @@ async function reload() {
     var props = await physcad.commands.run("atelier_properties", {});
     fillFields(props);
     setStatus("");
+    /* The document doesn't carry its metadata? Fill from the vault part it
+     * belongs to (matched by part number + name). */
+    if (!(props && props.partNumber) && vaultPath) {
+      var match = openPartMatch();
+      if (match) {
+        selected = match;
+        await fillFromVault();
+      }
+    }
   } catch (e) {
     // Fall back to the last saved edit so nothing typed is lost.
     var last = await physcad.storage.get("lastSaved");
@@ -446,10 +560,11 @@ async function save() {
 document.getElementById("reload").addEventListener("click", reload);
 document.getElementById("save").addEventListener("click", save);
 document.getElementById("wizardLink").addEventListener("click", pickVault);
-btnOpen.addEventListener("click", function () { act("open"); });
+btnOpen.addEventListener("click", openSelected);
 btnOut.addEventListener("click", function () { act("check_out"); });
 btnIn.addEventListener("click", function () { act("check_in"); });
 btnUndo.addEventListener("click", function () { act("undo"); });
+btnSaveChanges.addEventListener("click", saveChanges);
 document.getElementById("peekNum").addEventListener("click", function () { nextNumber(false); });
 document.getElementById("reserveNum").addEventListener("click", function () { nextNumber(true); });
 document.getElementById("saveVault").addEventListener("click", saveToVault);
@@ -458,7 +573,14 @@ document.getElementById("saveVault").addEventListener("click", saveToVault);
 physcad.events.on("documentOpened", reload);
 physcad.events.on("documentSaved", reload);
 
-// First fill, and restore the linked vault from last time.
+// Keep the vault view current: refresh quietly every 20 s while the panel is shown.
+setInterval(function () {
+  if (!vaultPath || wizard.style.display !== "none") return;   // not linked
+  if (document.hidden) return;                                 // panel not visible
+  refreshVault(true);
+}, 20000);
+
+// First fill, and restore the linked vault (and last browsed folder) from last time.
 (async function init() {
   reload();
   updateButtons();
@@ -467,7 +589,9 @@ physcad.events.on("documentSaved", reload);
     var saved = await physcad.storage.get("vaultPath");
     if (typeof saved === "string" && saved) {
       vaultPath = saved;
-      vaultFolder = saved;
+      var lastFolder = await physcad.storage.get("vaultFolder");
+      vaultFolder = (typeof lastFolder === "string" && lastFolder
+                      && lastFolder.indexOf(saved) === 0) ? lastFolder : saved;
       await refreshVault();
     } else {
       showLinked(false);
