@@ -1,0 +1,16 @@
+[lib]
+crate-type = ["cdylib"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+
+[package]
+name = "atelier-pdm-src"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+wit-bindgen = "0.63"
+serde_json = "1"

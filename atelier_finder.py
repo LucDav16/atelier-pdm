@@ -311,7 +311,7 @@ def find_app(app, refresh=False):
 # =============================================================================
 def _cam_apps():
     cam = sys.modules.get("atelier_cam")
-    return [a for a in getattr(cam, "CAM_APPS", ["CamCraft", "FreeCAD", "PhysCAD", "SolidCraft"]) if a != "Other"]
+    return [a for a in getattr(cam, "CAM_APPS", ["CamCraft", "PhysCAD", "SolidCraft"]) if a != "Other"]
 
 
 def _hook_cad(module):

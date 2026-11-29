@@ -25,3 +25,11 @@ __pycache__/
 *.tmp
 *.enc-tmp
 plugin/target/
+
+# vault data and local bookkeeping (never publish)
+_Backups/
+_History/
+atelier_status.json
+_commit_msg.txt
+__pycache__/
+*.pyc

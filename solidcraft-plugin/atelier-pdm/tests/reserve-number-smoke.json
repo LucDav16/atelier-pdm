@@ -1,0 +1,1 @@
+{"entry": "reserve-number", "grants": {"command_groups": ["doc", "file"], "folders": [{"name": "atelier", "read": true, "write": true, "from": "_fixture"}]}, "expect": {"reply": {"result": {"number": "01_0011", "reserved": true}}}}

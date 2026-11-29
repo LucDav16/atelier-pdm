@@ -37,6 +37,8 @@ Name: "solidcraft"; Description: "SolidCraft with the Atelier panel"; GroupDescr
 Name: "physcad"; Description: "PhysCAD with the Atelier panel"; GroupDescription: "Shortcuts:"
 Name: "cam"; Description: "Atelier CAM && Tools (NC programs, tool libraries, machines)"; GroupDescription: "Shortcuts:"
 Name: "desktopicon"; Description: "Put the shortcuts on the desktop too"; GroupDescription: "Desktop:"; Flags: unchecked
+Name: "scplugin"; Description: "Put the Atelier PDM plugin where SolidCraft finds it (approve it once in Preferences > Plugins)"; GroupDescription: "CAD plugins:"; Flags: checkedonce
+Name: "pcplugin"; Description: "Put the Atelier PDM plugin package in Atelier's folder for PhysCAD (installed from PhysCAD: Preferences > Plugins)"; GroupDescription: "CAD plugins:"; Flags: checkedonce
 
 [Files]
 Source: "{#DistDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -48,6 +50,13 @@ Source: "atelier_solidcraft.ico"; DestDir: "{app}\icons"; DestName: "vault_solid
 Source: "atelier_physcad.ico"; DestDir: "{app}\icons"; DestName: "vault_physcad.ico"; Flags: ignoreversion
 Source: "atelier_cam.ico"; DestDir: "{app}\icons"; DestName: "vault_cam.ico"; Flags: ignoreversion
 Source: "atelier.ico"; DestDir: "{app}\icons"; DestName: "vault_app.ico"; Flags: ignoreversion
+Source: "solidcraft-plugin\atelier-pdm\plugin.json"; DestDir: "{app}\plugins\SolidCraft\atelier-pdm"; Flags: ignoreversion; Tasks: scplugin
+Source: "solidcraft-plugin\atelier-pdm\atelier-pdm.wasm"; DestDir: "{app}\plugins\SolidCraft\atelier-pdm"; Flags: ignoreversion; Tasks: scplugin
+Source: "solidcraft-plugin\INSTALL PLUGINS.txt"; DestDir: "{app}\plugins"; Flags: ignoreversion; Tasks: scplugin pcplugin
+Source: "physcad-plugin\*"; Excludes: "README.md"; DestDir: "{app}\plugins\PhysCAD\atelier-pdm"; Flags: ignoreversion; Tasks: pcplugin
+
+[Run]
+Filename: "{cmd}"; Parameters: "/C if not exist ""{localappdata}\SolidCraft\plugins"" mkdir ""{localappdata}\SolidCraft\plugins"" && xcopy /E /I /Y ""{app}\plugins\SolidCraft\atelier-pdm"" ""{localappdata}\SolidCraft\plugins\atelier-pdm"""; Flags: runhidden; Tasks: scplugin
 
 [Icons]
 ; Each shortcut has its own icon and taskbar ID (matching the launcher), so they never share a taskbar button.

@@ -770,6 +770,61 @@ def handle_request(req):
     if action == "ping":
         return {"ok": True, "message": f"Atelier PDM {VERSION}", "user": user(),
                 "vault": E.VAULT_DIR, "sandbox": E.LOCAL_WORKSPACE, "bridge": bridge_dir()}
+    if action == "list":
+        # The SolidCraft plugin has no folder-listing of its own (its files grants
+        # are read/write only), so it browses the vault through this action.
+        folder = req.get("folder") or ""
+        try:
+            norm = os.path.normpath(folder)
+            if norm in ("", "."):
+                rel = ""
+            elif os.path.isabs(norm):
+                v = os.path.normpath(E.VAULT_DIR)
+                rel = os.path.relpath(norm, v) if norm.lower().startswith(v.lower()) else ""
+            else:
+                rel = norm
+        except Exception:                                       # noqa: BLE001
+            rel = folder
+        rel = rel.replace("\\", "/").strip("/")
+        base = os.path.normpath(os.path.join(E.VAULT_DIR, rel)) if rel else os.path.normpath(E.VAULT_DIR)
+        try:                        # component-aware vault boundary (a bare startswith() is fooled by "..")
+            inside = os.path.commonpath([os.path.normpath(E.VAULT_DIR).lower(), base.lower()]) \
+                     == os.path.normpath(E.VAULT_DIR).lower()
+        except ValueError:
+            inside = False
+        if not inside:
+            return {"ok": False, "message": "That folder is outside the vault."}
+        if not os.path.isdir(base):
+            return {"ok": False, "message": f"The vault folder '{rel or '\\\\'}' isn't there (deleted or renamed?)."}
+        try:
+            folders = []
+            for n in sorted(os.listdir(base)):
+                p = os.path.join(base, n)
+                if not os.path.isdir(p) or n.startswith(("_", ".")):
+                    continue
+                count = 0
+                try:
+                    count = len([f for f in os.listdir(p) if not f.startswith(("_", "."))])
+                except OSError:
+                    pass
+                folders.append({"name": n, "count": count})
+            items = []
+            prefix = rel + "/" if rel else ""
+            with E.db() as c:
+                rows = c.execute("SELECT filename, part_number, part_name, revision, locked_by"
+                                 " FROM files WHERE folder_path=? ORDER BY filename", (rel,)).fetchall()
+            for filename, pn, pname, rev, locked in rows:
+                try:
+                    st = E.file_state(filename)[1]
+                except Exception:                               # noqa: BLE001
+                    st = ""
+                items.append({"file": filename, "part_number": pn or "", "part_name": pname or "",
+                              "revision": rev or "", "locked_by": locked or "", "status": st})
+            return {"ok": True, "folder": rel, "folders": folders, "items": items,
+                    "sandbox": E.LOCAL_WORKSPACE, "message": f"{len(items)} part(s), {len(folders)} folder(s)."}
+        except Exception as e:                                  # noqa: BLE001
+            log_error("plugin list")
+            return {"ok": False, "message": f"Atelier couldn't list that folder: {e}"}
     if action == "next_number":
         folder = req.get("folder") or ""
         try:
@@ -944,8 +999,12 @@ def handle_request(req):
                 log_error("plugin open sandbox copy")
         if key in ("mine", "new", "lib") and os.path.exists(E.sandbox_path(name)):
             if req.get("no_launch"):        # the plugin opens the copy itself (document.open)
+                try:                        # SolidCraft needs the path relative to the working folder
+                    rel = os.path.relpath(E.sandbox_path(name), E.LOCAL_WORKSPACE).replace("\\", "/")
+                except Exception:                                   # noqa: BLE001
+                    rel = name
                 return {"ok": True, "file": name, "mode": "edit",
-                        "path": os.path.abspath(E.sandbox_path(name)),
+                        "path": os.path.abspath(E.sandbox_path(name)), "rel": rel,
                         "message": f"'{name}' is yours - opening your editable copy."}
             res = E.open_in_cad(name, prefer or None)
             return {"ok": res[0] == "ok", "message": res[1], "file": name,
@@ -953,8 +1012,12 @@ def handle_request(req):
         if req.get("no_launch"):
             info = E.INDEX.files.get(name)
             if info and os.path.isfile(info.path):
+                try:
+                    rel = os.path.relpath(info.path, E.LOCAL_WORKSPACE).replace("\\", "/")
+                except Exception:                               # noqa: BLE001
+                    rel = name
                 return {"ok": True, "file": name, "mode": "readonly",
-                        "path": os.path.abspath(info.path),
+                        "path": os.path.abspath(info.path), "rel": rel,
                         "message": f"Opening '{name}' as a reference copy. Check it out before making changes."}
             return {"ok": False, "message": f"Check the file out first, then open it."}
         fl = sys.modules.get("atelier_flow")

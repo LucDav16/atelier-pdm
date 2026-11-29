@@ -5,7 +5,7 @@ with check-out / check-in, automatic part numbering, revisions and a release wor
 assemblies and drawings that stay linked when parts are renamed, bills of materials, CAM & tool libraries, and
 companion panels docked beside the CAD program.
 
-Works with **SolidCraft**, **FreeCAD**, **PhysCAD** and **CamCraft** · Windows 10/11 · Python / Tkinter
+Works with **SolidCraft**, **PhysCAD** and **CamCraft** · Windows 10/11 · Python / Tkinter
 
 > **Beta.** Test it on a copy of your work or a test vault first. Please report problems under **Issues**.
 

@@ -1,0 +1,32 @@
+ATELIER PDM PLUGINS - ONE-TIME INSTALL
+======================================
+
+Both CAD plugins are on this PC already; each needs a one-time approval
+inside its CAD program (plugins run no network code, and each program
+asks you to confirm what the plugin may touch).
+
+SOLIDCRAFT
+  If the installer task was ticked, the plugin is already in
+  %LOCALAPPDATA%\SolidCraft\plugins\atelier-pdm .
+  Open SolidCraft > Preferences > Plugins, select "Atelier PDM" and
+  approve it. When it asks for its folder, pick Atelier's WORKING
+  folder (for example C:\Design Files) - that is where the plugin and
+  Atelier PDM pass messages.
+  If the task was not ticked, copy the folder
+  <Atelier PDM>\plugins\SolidCraft\atelier-pdm
+  into %LOCALAPPDATA%\SolidCraft\plugins\ first.
+
+PHYSCAD
+  Open PhysCAD > Preferences > Plugins > Install plugin, and pick the
+  package folder <Atelier PDM>\plugins\PhysCAD\atelier-pdm .
+  Approve it, then click "Link to vault" in the panel and pick your
+  working folder when asked (the first bridge request offers it).
+
+WHAT THE PLUGINS MAY DO
+  - Read and write files only in Atelier's working folder (the bridge
+    messages and your checked-out copies) and folders you approve.
+  - No network access of any kind; the SolidCraft plugin platform
+    refuses network plugins outright, and the PhysCAD plugin makes no
+    network calls.
+  - Vault actions (open, check out, check in, part numbers, save to
+    vault) are carried out by Atelier PDM itself, running on your PC.

@@ -1,0 +1,1 @@
+{"entry": "show-app", "grants": {"command_groups": ["doc", "file"], "folders": [{"name": "atelier", "read": true, "write": true, "from": "_fixture"}]}, "expect": {"reply": {"result": {"message": "Atelier PDM is now in front."}}}}

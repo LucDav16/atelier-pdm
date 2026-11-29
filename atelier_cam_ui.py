@@ -845,7 +845,7 @@ class CamWindow(tk.Toplevel):
 
         ttk.Label(left, text="LIBRARIES", style="CardSection.TLabel").pack(side="top", anchor="w")
         ttk.Label(left, text="Exports go to your working folder\\CAM Exports. PhysCAD imports the Fusion 360 / HSM "
-                             "file; FreeCAD takes the tool-bit folder.", style="CardMuted.TLabel",
+                             "file.", style="CardMuted.TLabel",
                   wraplength=S(240), justify="left").pack(side="bottom", anchor="w", pady=(S(8), 0))
         lb = bottom_bar(left, S)
         ttk.Button(lb, text="New…", command=self.new_library).pack(side="left")
@@ -1485,7 +1485,7 @@ class CamWindow(tk.Toplevel):
         self.m_info.pack(side="top", anchor="w", padx=(S(12), 0))
         ttk.Label(right, text="POSTS", style="CardSection.TLabel").pack(side="top", anchor="w", padx=(S(12), 0),
                                                                        pady=(S(12), S(2)))
-        ttk.Label(right, text="Each CAM program has its own post format (CamCraft and Fusion-style .cps, FreeCAD "
+        ttk.Label(right, text="Each CAM program has its own post format (CamCraft and Fusion-style .cps, "
                               "Python posts, PhysCAD's own). Replacing a post keeps the old one in History, and each "
                               "filed NC program records which post made it.", style="CardMuted.TLabel",
                   wraplength=S(620), justify="left").pack(side="bottom", anchor="w", padx=(S(12), 0), pady=(S(8), 0))

@@ -1,0 +1,1 @@
+{"entry": "check-out", "grants": {"command_groups": ["doc", "file"], "folders": [{"name": "atelier", "read": true, "write": true, "from": "_fixture"}]}, "expect": {"error": "invalid_input"}}

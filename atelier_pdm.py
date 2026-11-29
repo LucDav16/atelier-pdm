@@ -64,6 +64,7 @@ import socket
 import sqlite3
 import hashlib
 import glob
+import threading
 import zipfile
 import base64
 import hmac
@@ -2858,6 +2859,7 @@ class AtelierApp:
         tool(None, "🗂  New Project", self.action_new_project)
         tool(None, "✚  New Part", self.action_new_from_template)
         tool(None, "⊞  Add Files", self.action_add_files)
+        tool(None, "⇥  Convert & Import", self.action_convert_import)
         sep()
         tool("checkout", "↓  Check Out", self.action_check_out, "ToolAccent.TButton")
         tool("checkin", "↑  Check In", self.action_check_in, "ToolSuccess.TButton")
@@ -3978,6 +3980,114 @@ class AtelierApp:
     def action_open(self):
         if self.selected:
             self.report(self._guard(open_in_cad, self.selected), refresh=False)
+
+    # -- Convert & import: SolidWorks / Inventor / Fusion / FreeCAD files in, vault parts out --------
+    CONVERTIBLE_EXTS = (".sldprt", ".sldasm", ".ipt", ".iam", ".f3d", ".f3z",
+                        ".fcstd", ".step", ".stp", ".igs", ".iges",
+                        ".stl", ".obj", ".3mf", ".glb", ".gltf")
+
+    def action_convert_import(self):
+        cli = find_program(["solidcraft-cli"])
+        if not cli:
+            messagebox.showerror("Convert & Import", "SolidCraft's 'solidcraft-cli' does the converting and "
+                                "wasn't found on this PC. Install SolidCraft, then try again.", parent=self.root)
+            return
+        folder = self.target_folder()
+        src_dir = filedialog.askdirectory(parent=self.root,
+                                          title="Folder of CAD files to convert and add to the vault")
+        if not src_dir:
+            return
+        files = []
+        for root, dirs, names in os.walk(src_dir):
+            dirs[:] = [d for d in dirs if not d.startswith(("_", "."))]      # skip Atelier bookkeeping
+            for n in names:
+                if os.path.splitext(n)[1].lower() in self.CONVERTIBLE_EXTS:
+                    files.append(os.path.join(root, n))
+        files.sort()
+        if not files:
+            messagebox.showinfo("Convert & Import", "No convertible CAD files in that folder "
+                                f"(SolidWorks, Inventor, Fusion, FreeCAD, STEP, STL\u2026).", parent=self.root)
+            return
+        ctx = numbering_context(folder)
+        note = " and numbered" if ctx and ctx["kind"] else ""
+        if not messagebox.askyesno(
+                "Convert & Import",
+                f"Convert {len(files)} file(s) found under\n{src_dir}\n\n"
+                f"with SolidCraft (using the Dutchman plugin when needed) and add them to '{folder}'{note}?\n\n"
+                "A few seconds each. Assemblies convert only if their part files sit in the same folder.",
+                parent=self.root):
+            return
+        win = tk.Toplevel(self.root)
+        win.title("Convert & Import")
+        win.transient(self.root)
+        win.resizable(False, False)
+        ttk.Label(win, text=f"Converting {len(files)} file(s)\u2026", padding=(16, 12, 16, 4)).pack()
+        bar = ttk.Progressbar(win, length=360, maximum=len(files), mode="determinate")
+        bar.pack(padx=16)
+        label = ttk.Label(win, text="", padding=(16, 4, 16, 12))
+        label.pack()
+        win.grab_set()
+
+        def done(results, total):
+            win.grab_release()
+            win.destroy()
+            for name, ok, msg in results:
+                self.log(("Added " if ok else "Not added: ") + name + ("  " + msg if (msg and not ok) else ""),
+                         "ok" if ok else "warn")
+            added = sum(1 for _n, ok, _m in results if ok)
+            self.log(f"Convert & import: {added} of {total} file(s) are now in '{folder}'.",
+                     "ok" if added else "warn")
+            self.refresh_all()
+
+        threading.Thread(target=self._convert_import_worker, daemon=True,
+                         args=(cli, files, folder, bar, label, done)).start()
+
+    def _convert_import_worker(self, cli, files, folder, bar, label, done):
+        base = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "Atelier PDM")
+        os.makedirs(base, exist_ok=True)
+        # Dutchman asks for 2048 MiB of plugin memory; give the headless run the same ceiling.
+        lim = os.path.join(base, "sc_plugin_limits.json")
+        if not os.path.exists(lim):
+            try:
+                with open(lim, "w", encoding="utf-8") as f:
+                    f.write('{"max_fuel": 100000000000, "max_memory_mib": 2048, '
+                            '"max_host_calls": 4096, "max_deadline_ms": 300000}')
+            except OSError:
+                lim = ""
+        tmp = os.path.join(base, "convert_tmp")
+        shutil.rmtree(tmp, ignore_errors=True)
+        os.makedirs(tmp, exist_ok=True)
+        results = []
+        total = len(files)
+        for i, p in enumerate(files, 1):
+            name = os.path.basename(p)
+            self.root.after(0, lambda i=i, n=total, nm=name: (bar.config(value=i - 1),
+                             label.config(text=f"{i} of {n}:  {nm}")))
+            stem = os.path.splitext(name)[0]
+            out = os.path.join(tmp, stem + ".sc")
+            job = os.path.join(tmp, "job.json")
+            try:
+                with open(job, "w", encoding="utf-8") as f:
+                    json.dump({"commands": [{"command": "file.import", "params": {"path": p}}]}, f)
+            except OSError as e:
+                results.append((name, False, str(e)))
+                continue
+            cmd = [cli, "run", job, "--save", out, "--quiet"]
+            if lim:
+                cmd += ["--plugin-limits", lim]
+            ok, msg, _res = _run(cmd, out, 600, "solidcraft-cli")
+            if ok:
+                try:
+                    res = add_files_to_vault([out], folder)
+                    ok = any(l == "ok" for l, _m in res)
+                    msg = " ".join(m for _l, m in res)
+                except (OSError, sqlite3.Error, ValueError) as e:
+                    ok, msg = False, f"the vault refused it: {e}"
+            results.append((name, ok, msg))
+        self.root.after(0, lambda i=len(files): bar.config(value=i))
+        shutil.rmtree(tmp, ignore_errors=True)
+        self.root.after(0, lambda: done(results, total))
+
 
     def action_show_in_folder(self):
         info = INDEX.files.get(self.selected or "")

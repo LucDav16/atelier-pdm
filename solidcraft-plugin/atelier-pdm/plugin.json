@@ -1,0 +1,76 @@
+{
+  "id": "atelier-pdm",
+  "name": "Atelier PDM",
+  "version": "0.1.0",
+  "description": "Browse the Atelier PDM vault, open parts, check out and in, take the next part number and save to the vault - right inside SolidCraft.",
+  "capabilities": ["commands@0.2", "ui@0.1", "user-storage@0.1", "design@0.1"],
+  "runtime": {
+    "module": "atelier-pdm.wasm",
+    "commands": ["doc.open", "doc.info", "file.save"],
+    "entries": [
+      {"name": "about", "effect": "read", "input_schema": {"type": "object", "properties": {}}},
+      {"name": "browse", "effect": "edit", "input_schema": {"type": "object", "properties": {
+        "folder": {"type": "string", "title": "Vault folder", "default": ""}
+      }}},
+      {"name": "refresh", "effect": "edit", "input_schema": {"type": "object", "properties": {}}},
+      {"name": "select", "effect": "read", "input_schema": {"type": "object", "properties": {}}},
+      {"name": "open", "effect": "edit", "input_schema": {"type": "object", "properties": {}}},
+      {"name": "check-out", "effect": "edit", "input_schema": {"type": "object", "properties": {}}},
+      {"name": "check-in", "effect": "edit", "input_schema": {"type": "object", "properties": {
+        "comment": {"type": "string", "title": "Comment", "default": "From the SolidCraft plugin"}
+      }}},
+      {"name": "undo", "effect": "edit", "input_schema": {"type": "object", "properties": {}}},
+      {"name": "next-number", "effect": "edit", "input_schema": {"type": "object", "properties": {}}},
+      {"name": "reserve-number", "effect": "edit", "input_schema": {"type": "object", "properties": {}}},
+      {"name": "save-to-vault", "effect": "edit", "input_schema": {"type": "object", "additionalProperties": true, "properties": {
+        "description": {"type": "string", "title": "Description", "default": ""},
+        "checkout": {"type": "boolean", "title": "Check out after saving", "default": true}
+      }}},
+      {"name": "up", "effect": "edit", "input_schema": {"type": "object", "properties": {}}},
+      {"name": "show-app", "effect": "edit", "input_schema": {"type": "object", "properties": {}}}
+    ],
+    "ui": {
+      "ui_version": 1,
+      "panels": [{
+        "id": "atelier",
+        "title": "Atelier PDM",
+        "zones": ["right", "left", "bottom"],
+        "layout": {"root": 0, "nodes": [
+          {"widget": {"group": [1, 2, 3]}},
+          {"widget": {"toolbar": [
+            {"label": "Refresh", "icon": null, "entry": "refresh"},
+            {"label": "Up", "icon": null, "entry": "up"},
+            {"label": "Open", "icon": null, "entry": "open"},
+            {"label": "Check out", "icon": null, "entry": "check-out"},
+            {"label": "Check in", "icon": null, "entry": "check-in"},
+            {"label": "Undo", "icon": null, "entry": "undo"},
+            {"label": "Next number", "icon": null, "entry": "next-number"},
+            {"label": "Atelier", "icon": null, "entry": "show-app"}
+          ]}},
+          {"widget": {"table": {
+            "bind": "/parts",
+            "row_id": "id",
+            "columns": [
+              {"key": "number", "label": "Part number", "unit": null},
+              {"key": "name", "label": "Part name", "unit": null},
+              {"key": "rev", "label": "Rev", "unit": null},
+              {"key": "state", "label": "Status", "unit": null}
+            ],
+            "select": "single",
+            "on_select": "select",
+            "on_edit": null
+          }}},
+          {"widget": {"form": {"bind": "/status", "fields": [
+            {"key": "msg", "label": "Atelier", "kind": "text", "choices": [], "on_change": null}
+          ]}}}
+        ]}
+      }],
+      "workspaces": []
+    },
+    "permissions": {
+      "command_groups": ["doc", "file"],
+      "files": [{"name": "atelier", "read": true, "write": true}]
+    },
+    "limits": {"fuel": 100000000000, "memory_mib": 32, "deadline_ms": 30000, "host_calls": 256}
+  }
+}

@@ -1,0 +1,472 @@
+// Atelier PDM plugin for SolidCraft - a docked panel over the Atelier PDM
+// bridge. Requests go to <working folder>\_Atelier\plugin\requests as JSON and
+// are answered in ...\responses by the Atelier PDM app (atelier_v29.py). The
+// "atelier" folder grant the person picks at install must be Atelier's working
+// folder, so the bridge files and the sandbox copies of vault parts are in
+// reach. No network, no other files.
+
+wit_bindgen::generate!({ path: "wit", world: "panel-plugin" });
+
+use craft::plugin::types::{Datum, FieldFailure, PluginError, Value as Cell};
+use craft::plugin::ui::{
+    self, ButtonSpec, Column, Declarations, DockZone, Field, FieldKind, FormSpec, Layout, Node,
+    PanelSpec, SelectionMode, TableSpec, UiEvent, Widget,
+};
+use craft::plugin::{commands, control, design_state, files, user_storage};
+use exports::craft::plugin::{entry::Guest as EntryGuest, ui_provider::Guest as UiGuest};
+use serde_json::{json, Value};
+
+const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
+const GRANT: &str = "atelier";
+const BRIDGE: &str = "_Atelier/plugin";
+const PANEL: &str = "atelier";
+const POLL_ROUNDS: u32 = 30;
+const POLL_SPIN: u64 = 220_000_000; // ~200 ms of guest work per round on this class of machine
+
+// ---------- small helpers ----------
+
+fn fnv1a(s: &str) -> u32 {
+    let mut h: u32 = 0x811c9dc5;
+    for b in s.as_bytes() {
+        h ^= *b as u32;
+        h = h.wrapping_mul(0x01000193);
+    }
+    h
+}
+
+#[allow(dead_code)]
+fn doc_token() -> String {
+    match design_state::get_token() {
+        Ok(v) => v,
+        Err(_) => String::new(),
+    }
+}
+
+fn invalid(field: &str, reason: impl std::fmt::Display) -> PluginError {
+    PluginError::InvalidInput(FieldFailure { field: field.into(), reason: reason.to_string() })
+}
+
+fn refused(reason: impl Into<String>) -> PluginError {
+    PluginError::Unsupported(reason.into())
+}
+
+fn text_datum(path: String, v: &str) -> Datum {
+    Datum { path, value: Cell::Text(v.to_string()) }
+}
+
+fn param_str(params: &Value, key: &str) -> Option<String> {
+    params.get(key).and_then(|v| v.as_str()).map(|s| s.to_string())
+}
+
+/// The row selected in the panel's table, as the host passes it (a file name).
+fn selected_row(params: &Value) -> Result<String, PluginError> {
+    match param_str(params, "row") {
+        Some(r) if !r.is_empty() => Ok(r),
+        _ => Err(invalid("row", "Select a part in the Atelier PDM panel first.")),
+    }
+}
+
+// ---------- the bridge ----------
+/// One request - response round trip through the working folder's bridge.
+/// The request id is a hash of the action, its params and a counter kept in
+/// the bridge folder, so every run's id is fresh (no stale answers) yet the
+/// first run on a fresh copy - as in the test fixtures - is deterministic.
+fn bridge(action: &str, body: Value) -> Result<Value, PluginError> {
+    let mut req = body;
+    let counter = bump_counter()?;
+    let id = format!("{:08x}", fnv1a(&format!("{action}|{counter}|{req}")));
+    req["id"] = json!(id);
+    req["action"] = json!(action);
+    let text = serde_json::to_string(&req).map_err(|e| invalid("request", e))?;
+
+    let resp_path = format!("{BRIDGE}/responses/{id}.json");
+    let req_path = format!("{BRIDGE}/requests/{id}.json");
+    files::write_file(GRANT, &req_path, text.as_bytes())
+        .map_err(|e| refused(approval_hint(e)))?;
+
+    // Poll for the answer. Each round burns a little guest time between host
+    // calls, so the wait stays inside the run's fuel and deadline.
+    for round in 0..POLL_ROUNDS {
+        let _ = round;
+        if control::cancelled() {
+            return Err(PluginError::Cancelled);
+        }
+        match files::read_file(GRANT, &resp_path) {
+            Ok(bytes) if !bytes.is_empty() => {
+                let out: Value = serde_json::from_slice(&bytes)
+                    .map_err(|e| invalid("response", e))?;
+                if out.get("ok") != Some(&json!(true)) {
+                    let msg = out.get("message").and_then(|m| m.as_str())
+                        .unwrap_or("Atelier PDM couldn't do that.").to_string();
+                    return Err(refused(msg));
+                }
+                return Ok(out);
+            }
+            _ => {}
+        }
+        spin(POLL_SPIN);
+    }
+    Err(refused(format!(
+        "Atelier PDM didn't answer (waited about 6 s). Is Atelier PDM running with this working folder?"
+    )))
+}
+
+/// A files-interface refusal is almost always the folder grant: say what to do.
+fn approval_hint(e: PluginError) -> String {
+    let e = err_msg(e);
+    if e.contains("grant") || e.contains("approv") || e.contains("folder") {
+        format!(
+            "{e} - the Atelier PDM plugin needs its 'atelier' folder pointed at Atelier's working folder. \
+             Reinstall the plugin (Preferences > Plugins) and pick the working folder."
+        )
+    } else {
+        e
+    }
+}
+
+/// Flatten a PluginError into the words the user sees.
+fn err_msg(e: PluginError) -> String {
+    match e {
+        PluginError::PermissionDenied(s) => s,
+        PluginError::CommandFailed(f) => format!("{}: {}", f.command, f.reason),
+        PluginError::LimitExceeded(s) => s,
+        PluginError::InvalidManifest(f) => format!("{}: {}", f.field, f.reason),
+        PluginError::InvalidInput(f) => format!("{}: {}", f.field, f.reason),
+        PluginError::Trap(s) => s,
+        PluginError::Cancelled => "cancelled".to_string(),
+        PluginError::Unsupported(s) => s,
+    }
+}
+
+/// The bridge counter: one more each run, so request ids never repeat. A
+/// fresh copy (a test fixture) has no counter file yet, so the first run there
+/// always sees 0.
+fn bump_counter() -> Result<u32, PluginError> {
+    let path = format!("{BRIDGE}/counter");
+    let n: u32 = match files::read_file(GRANT, &path) {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).trim().parse().unwrap_or(0),
+        Err(_) => 0,
+    };
+    files::write_file(GRANT, &path, (n + 1).to_string().as_bytes())
+        .map_err(|e| refused(approval_hint(e)))?;
+    Ok(n)
+}
+
+/// Burn roughly `iters` wasm instructions, as a wall-clock pause between polls.
+fn spin(iters: u64) {
+    let mut acc: u64 = 0;
+    for i in 0..iters {
+        acc = acc.wrapping_add(std::hint::black_box(i as u64));
+    }
+    std::hint::black_box(acc);
+}
+
+// ---------- panel data ----------
+
+fn show_status(msg: &str) -> Result<(), PluginError> {
+    ui::set_data(PANEL, &[Datum {
+        path: "/status/msg".to_string(),
+        value: Cell::Text(msg.to_string()),
+    }])
+}
+
+fn show_listing(folder: &str, folders: &[Value], items: &[Value], msg: &str) -> Result<(), PluginError> {
+    let mut data: Vec<Datum> = Vec::new();
+    data.push(text_datum("/status/msg".into(), msg));
+    data.push(text_datum("/folder/name".into(), folder_label(folder).as_str()));
+    let mut i = 0usize;
+    for row in folders {
+        let name = row.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        let count = row.get("count").and_then(|v| v.as_u64()).unwrap_or(0);
+        // A folder row: "Open" on it descends into it (see `open`).
+        data.push(Datum { path: format!("/parts/{i}/id"), value: Cell::Text(format!("dir:{name}")) });
+        data.push(text_datum(format!("/parts/{i}/number"), name));
+        data.push(text_datum(format!("/parts/{i}/name"), "[folder]"));
+        data.push(text_datum(format!("/parts/{i}/rev"), ""));
+        data.push(text_datum(format!("/parts/{i}/state"), &format!("{count} item(s)")));
+        i += 1;
+    }
+    for row in items {
+        let g = |k: &str| row.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let mut state = g("status");
+        let locked = g("locked_by");
+        if !locked.is_empty() {
+            if !state.is_empty() { state.push_str(" \u{b7} "); }
+            state.push_str(&format!("by {locked}"));
+        }
+        let file = g("file");
+        let dir = g("part_number");
+        data.push(Datum { path: format!("/parts/{i}/id"), value: Cell::Text(file.clone()) });
+        data.push(Datum { path: format!("/parts/{i}/number"), value: Cell::Text(if dir.is_empty() { file.clone() } else { dir }) });
+        data.push(text_datum(format!("/parts/{i}/name"), &g("part_name")));
+        data.push(text_datum(format!("/parts/{i}/rev"), &g("revision")));
+        data.push(text_datum(format!("/parts/{i}/state"), &state));
+        i += 1;
+    }
+    ui::clear_data(PANEL)?;
+    ui::set_data(PANEL, &data)?;
+    ui::show_panel(PANEL, true)
+}
+
+fn folder_label(folder: &str) -> String {
+    if folder.is_empty() { "Vault".to_string() } else { folder.to_string() }
+}
+
+fn parent_of(folder: &str) -> String {
+    match folder.rfind('/') {
+        Some(i) => folder[..i].to_string(),
+        None => String::new(),
+    }
+}
+
+fn last_folder() -> String {
+    match user_storage::get("last_folder") {
+        Ok(Some(v)) => v.trim_matches('"').to_string(),
+        _ => String::new(),
+    }
+}
+
+fn remember_folder(folder: &str) {
+    // Best effort: read entries may not write user-storage, and a failure to
+    // remember must never fail the browse itself.
+    let _ = user_storage::set("last_folder", &json!(folder).to_string());
+}
+
+/// List a vault folder through the bridge and show it.
+fn browse_to(folder: &str) -> Result<Value, PluginError> {
+    let out = bridge("list", json!({ "folder": folder }))?;
+    let got = out.get("folder").and_then(|v| v.as_str()).unwrap_or(folder).to_string();
+    let folders = out.get("folders").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let items = out.get("items").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let msg = out.get("message").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    remember_folder(&got);
+    show_listing(&got, &folders, &items, &msg)?;
+    Ok(out)
+}
+
+// ---------- the entries ----------
+
+struct Plugin;
+
+impl EntryGuest for Plugin {
+    fn execute(entry: String, params: String) -> Result<String, PluginError> {
+        let params: Value =
+            serde_json::from_str(&params).map_err(|e| invalid("params", e))?;
+        match entry.as_str() {
+            "about" => {
+                Ok(json!({ "plugin": "Atelier PDM", "version": PLUGIN_VERSION }).to_string())
+            }
+            "browse" => {
+                let folder = param_str(&params, "folder").unwrap_or_default();
+                let out = browse_to(&folder)?;
+                Ok(json!({ "folder": out.get("folder").cloned().unwrap_or(json!("")) }).to_string())
+            }
+            "refresh" => {
+                let out = browse_to(&last_folder())?;
+                Ok(json!({ "folder": out.get("folder").cloned().unwrap_or(json!("")) }).to_string())
+            }
+            "up" => {
+                let out = browse_to(&parent_of(&last_folder()))?;
+                Ok(json!({ "folder": out.get("folder").cloned().unwrap_or(json!("")) }).to_string())
+            }
+            "select" => Ok(json!({ "selected": params.get("row").cloned().unwrap_or(json!(null)) }).to_string()),
+            "open" => {
+                let name = selected_row(&params)?;
+                if let Some(sub) = name.strip_prefix("dir:") {
+                    // A folder row: descend into it.
+                    let base = last_folder();
+                    let child = if base.is_empty() { sub.to_string() } else { format!("{base}/{sub}") };
+                    browse_to(&child)?;
+                    return Ok(json!({ "folder": child }).to_string());
+                }
+                let resp = bridge("open", json!({ "file": name, "no_launch": true }))?;
+                let mode = resp.get("mode").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let rel = resp.get("rel").and_then(|v| v.as_str())
+                    .ok_or_else(|| refused("Atelier didn't say where your copy of the part is."))?;
+                commands::run("doc.open", &json!({ "path": format!("grant:{GRANT}/{rel}") }).to_string())
+                    .map_err(|e| refused(command_reason("doc.open", e)))?;
+                let note = if mode == "readonly" {
+                    " (reference copy - check it out before editing)"
+                } else {
+                    ""
+                };
+                show_status(&format!("Opened {name}{note}"))?;
+                Ok(json!({ "opened": name, "mode": mode }).to_string())
+            }
+            "check-out" => {
+                let name = selected_row(&params)?;
+                let resp = bridge("check-out", json!({ "file": name }))?;
+                let msg = resp.get("message").and_then(|v| v.as_str()).unwrap_or("Checked out.").to_string();
+                browse_to(&last_folder())?;
+                show_status(&msg)?;
+                Ok(json!({ "checked_out": name, "message": msg }).to_string())
+            }
+            "check-in" => {
+                let name = selected_row(&params)?;
+                let comment = param_str(&params, "comment").unwrap_or_else(|| "From the SolidCraft plugin".into());
+                let resp = bridge("check-in", json!({ "file": name, "comment": comment }))?;
+                let msg = resp.get("message").and_then(|v| v.as_str()).unwrap_or("Checked in.").to_string();
+                browse_to(&last_folder())?;
+                show_status(&msg)?;
+                Ok(json!({ "checked_in": name, "message": msg }).to_string())
+            }
+            "undo" => {
+                let name = selected_row(&params)?;
+                let resp = bridge("undo", json!({ "file": name }))?;
+                let msg = resp.get("message").and_then(|v| v.as_str()).unwrap_or("Check-out undone.").to_string();
+                browse_to(&last_folder())?;
+                show_status(&msg)?;
+                Ok(json!({ "undone": name, "message": msg }).to_string())
+            }
+            "next-number" | "reserve-number" => {
+                let folder = last_folder();
+                let resp = bridge("next-number", json!({ "folder": folder, "reserve": entry == "reserve-number" }))?;
+                let pn = resp.get("number").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let msg = resp.get("message").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                show_status(&msg)?;
+                Ok(json!({ "number": pn, "reserved": entry == "reserve-number" }).to_string())
+            }
+            "save-to-vault" => {
+                save_to_vault(&params)
+            }
+            "show-app" => {
+                let resp = bridge("show-app", json!({}))?;
+                let msg = resp.get("message").and_then(|v| v.as_str()).unwrap_or("Atelier PDM is in front.").to_string();
+                Ok(json!({ "message": msg }).to_string())
+            }
+            other => Err(invalid("entry", format!("Unknown entry '{other}'."))),
+        }
+    }
+}
+
+/// Save the open design into the vault, or save changes over the part selected
+/// in the panel (when the open design is that part).
+fn save_to_vault(params: &Value) -> Result<String, PluginError> {
+    // Where is the design on disk?
+    commands::run("file.save", "{}").map_err(|e| refused(command_reason("file.save", e)))?;
+    let info_raw = commands::run("doc.info", "{}")
+        .map_err(|e| refused(command_reason("doc.info", e)))?;
+    let info: Value = serde_json::from_str(&info_raw).unwrap_or(json!({}));
+    let path = info.get("path").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    if path.is_empty() {
+        return Err(refused(
+            "The design has no file yet. Use File > Save As once, then Save to vault.",
+        ));
+    }
+    let stem = path.rsplit(['\\', '/']).next().unwrap_or("").to_string();
+
+    // Saving changes over the selected part?
+    let row = param_str(params, "row").unwrap_or_default();
+    if !row.is_empty() && stem == row {
+        let resp = bridge("save_over", json!({ "file": row }))?;
+        let msg = resp.get("message").and_then(|v| v.as_str()).unwrap_or("Saved.").to_string();
+        browse_to(&last_folder())?;
+        show_status(&msg)?;
+        return Ok(json!({ "saved_over": row, "message": msg }).to_string());
+    }
+
+    let folder = param_str(params, "folder").unwrap_or_else(last_folder);
+    let description = param_str(params, "description").unwrap_or_default();
+    let checkout = params.get("checkout").and_then(|v| v.as_bool()).unwrap_or(true);
+    let resp = bridge("save-to-vault", json!({
+        "file": path, "folder": folder, "description": description, "checkout": checkout
+    }))?;
+    let msg = resp.get("message").and_then(|v| v.as_str()).unwrap_or("Saved to the vault.").to_string();
+    browse_to(&folder)?;
+    show_status(&msg)?;
+    Ok(json!({ "saved": stem, "message": msg }).to_string())
+}
+
+fn command_reason(cmd: &str, e: PluginError) -> String {
+    format!("{cmd}: {}", err_msg(e))
+}
+
+// ---------- the panel's static description ----------
+
+fn button(label: &str, entry: &str) -> ButtonSpec {
+    ButtonSpec { label: label.into(), icon: None, entry: entry.into() }
+}
+
+impl UiGuest for Plugin {
+    fn describe() -> Declarations {
+        let toolbar = Widget::Toolbar(vec![
+            button("Refresh", "refresh"),
+            button("Up", "up"),
+            button("Open", "open"),
+            button("Check out", "check-out"),
+            button("Check in", "check-in"),
+            button("Undo", "undo"),
+            button("Next number", "next-number"),
+            button("Atelier", "show-app"),
+        ]);
+        let table = Widget::Table(TableSpec {
+            bind: "/parts".into(),
+            row_id: "id".into(),
+            columns: vec![
+                Column { key: "number".into(), label: "Part number".into(), unit: None },
+                Column { key: "name".into(), label: "Part name".into(), unit: None },
+                Column { key: "rev".into(), label: "Rev".into(), unit: None },
+                Column { key: "state".into(), label: "Status".into(), unit: None },
+            ],
+            select: SelectionMode::Single,
+            on_select: Some("select".into()),
+            on_edit: None,
+        });
+        let status = Widget::Form(FormSpec {
+            bind: "/status".into(),
+            fields: vec![Field {
+                key: "msg".into(),
+                label: "Atelier".into(),
+                kind: FieldKind::Text,
+                choices: vec![],
+                on_change: None,
+            }],
+        });
+        let group = Widget::Group(vec![1, 2, 3]);
+        Declarations {
+            ui_version: 1,
+            panels: vec![PanelSpec {
+                id: PANEL.into(),
+                title: "Atelier PDM".into(),
+                zones: vec![DockZone::Right, DockZone::Left, DockZone::Bottom],
+                layout: Layout {
+                    root: 0,
+                    nodes: vec![
+                        Node { widget: group },
+                        Node { widget: toolbar },
+                        Node { widget: table },
+                        Node { widget: status },
+                    ],
+                },
+            }],
+            workspaces: vec![],
+        }
+    }
+
+    fn on_event(event: UiEvent) -> Result<(), PluginError> {
+        // Toolbar presses come through as ordinary entry runs; a select on the
+        // table needs no bookkeeping (the host passes the row with the next
+        // button press). Everything else is ignored.
+        match event.event {
+            craft::plugin::ui::EventKind::Press => {
+                let entry = event.path;
+                if !entry.is_empty() && entry != "select" {
+                    Plugin::execute(entry, "{}".to_string()).map(|_| ())
+                } else {
+                    Ok(())
+                }
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn on_enter(_workspace: String) -> Result<(), PluginError> {
+        Ok(())
+    }
+
+    fn on_exit(_workspace: String) -> Result<(), PluginError> {
+        Ok(())
+    }
+}
+
+export!(Plugin);

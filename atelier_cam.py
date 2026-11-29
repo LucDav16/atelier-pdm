@@ -49,7 +49,7 @@ CAM_VERSION = "1.1"
 E = None                              # the atelier_pdm module, set by install()
 
 DEFAULT_NC_EXTS = [".nc", ".tap", ".ngc", ".gcode", ".gc", ".cnc", ".eia", ".iso", ".mpf"]
-CAM_APPS = ["CamCraft", "FreeCAD", "PhysCAD", "SolidCraft", "Other"]
+CAM_APPS = ["CamCraft", "PhysCAD", "SolidCraft", "Other"]
 NC_FOLDER = "NC Programs"
 SETUP_FOLDER = "CAM Setups"
 CAM_DIR_NAME = "_CAM"
@@ -616,7 +616,6 @@ def to_linuxcnc(lib):
 
 EXPORTS = {   # key -> (label, function, kind)
     "fusion": ("Fusion 360 / HSM / PhysCAD (.json)", None, "json"),
-    "freecad": ("FreeCAD tool bits (.fctb + .fctl)", None, "folder"),
     "csv": ("Spreadsheet (.csv)", None, "csv"),
     "linuxcnc": ("LinuxCNC tool table (.tbl)", None, "tbl"),
 }
@@ -638,13 +637,6 @@ def export_library(lib, fmt_key, out_dir, machine=None):
         path = os.path.join(out_dir, base + ".tbl")
         with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write(to_linuxcnc(lib))
-    elif fmt_key == "freecad":
-        path = os.path.join(out_dir, base + " (FreeCAD)")
-        for rel, text in to_freecad(lib).items():
-            p = os.path.join(path, *rel.split("/"))
-            os.makedirs(os.path.dirname(p), exist_ok=True)
-            with open(p, "w", encoding="utf-8") as f:
-                f.write(text)
     else:
         raise ValueError(f"Unknown export format '{fmt_key}'.")
     log("Tool Library Exported", lib["name"], f"{EXPORTS[fmt_key][0]} -> {path}")
