@@ -1198,13 +1198,37 @@ def restore_baseline(filename, history_name):
     return "ok", f"Restored '{history_name}' to your sandbox. Check in to make it the vault copy.{note}"
 
 
-def delete_component(filename):
+def delete_component(filename, permanent=False):
     info = INDEX.files.get(filename)
     if not info:
         return "error", f"'{filename}' is not in the vault."
     rec = get_record(filename) or {}
     if rec.get("locked_by"):
         return "error", f"'{filename}' is checked out by {rec['locked_by']}. It must be checked in first."
+    if permanent:
+        try:
+            os.remove(info.path)
+        except OSError as e:
+            return "error", f"Could not remove '{filename}': {e}"
+        removed = 1
+        base = os.path.splitext(info.path)[0]
+        for ext in DERIVED_EXTS:                  # mesh and other derived companions
+            comp = base + ext
+            if os.path.exists(comp) and norm(comp) != norm(info.path):
+                try:
+                    os.remove(comp)
+                    removed += 1
+                except OSError:
+                    pass
+        for name, _m, _s in baseline_files(filename):   # archived baselines in _History
+            try:
+                os.remove(os.path.join(HISTORY_DIR, name))
+            except OSError:
+                pass
+        with db() as c:
+            c.execute("DELETE FROM files WHERE filename=?", (filename,))
+            c.execute("DELETE FROM audit_log WHERE filename=?", (filename,))
+        return "ok", f"Permanently deleted '{filename}' ({removed} file(s)). It cannot be recovered."
     dest_dir = unique_path(os.path.join(DELETED_DIR, f"{now_stamp()}_{os.path.splitext(filename)[0]}"))
     os.makedirs(dest_dir, exist_ok=True)
     shutil.move(info.path, os.path.join(dest_dir, filename))
@@ -1217,6 +1241,26 @@ def delete_component(filename):
         c.execute("DELETE FROM files WHERE filename=?", (filename,))
     log_audit(filename, "Deleted", rec.get("revision"), f"Archived to {os.path.relpath(dest_dir, VAULT_DIR)}")
     return "ok", f"Deleted '{filename}'. A copy was archived in _History/_Deleted."
+
+
+def purge_deleted_archive():
+    """Permanently erases everything in _History/_Deleted."""
+    if not os.path.isdir(DELETED_DIR):
+        return "ok", "The deleted archive (_History/_Deleted) is already empty."
+    count = 0
+    for entry in os.listdir(DELETED_DIR):
+        p = os.path.join(DELETED_DIR, entry)
+        try:
+            if os.path.isdir(p):
+                shutil.rmtree(p)
+            else:
+                os.remove(p)
+            count += 1
+        except OSError:
+            pass
+    if not count:
+        return "ok", "The deleted archive (_History/_Deleted) is already empty."
+    return "ok", f"Purged {count} item(s) from _History/_Deleted. They are gone for good."
 
 
 def _is_protected_folder(rel):
@@ -3629,6 +3673,8 @@ class AtelierApp:
              bool(f) and f in INDEX.files and os.path.splitext(f)[1].lower() in CAD_MODEL_EXTS)
         item("🔓  Break Lock…  (admin)", self.action_break_lock, key == "locked")
         item("🗑  Delete Component…", self.action_delete_component, key in ("available", "dup"))
+        m.add_separator()
+        m.add_command(label="🧹  Purge Deleted Archive…", command=self.action_purge_deleted)
         m.tk_popup(e.x_root, e.y_root)
 
     def show_folder_menu(self, e):
@@ -3650,6 +3696,7 @@ class AtelierApp:
         m.add_separator()
         m.add_command(label="🗑  Delete Folder…", command=self.action_delete_folder,
                       state="disabled" if protected else "normal")
+        m.add_command(label="🧹  Purge Deleted Archive…", command=self.action_purge_deleted)
         m.add_command(label="📂  Open in Explorer", command=lambda: self.open_folder(folder_abs(rel)))
         if ctx and not ctx["kind"]:
             m.add_separator()
@@ -4010,10 +4057,32 @@ class AtelierApp:
         f = self.selected
         if not f or f not in INDEX.files:
             return
-        if self.confirm("Delete Component", f"Delete '{f}' from the vault?\n\nThe file and its mesh are moved to "
-                                            "_History/_Deleted. Drawings and PDFs with the same name are kept.\n"
-                                            "Its part number is not reused."):
+        S = self.S
+        dlg = ThemedDialog(self, "Delete Component", f"Delete '{f}' from the vault?",
+                           "The file and its mesh are moved to _History/_Deleted, where they can be "
+                           "purged later. Drawings and PDFs with the same name are kept. "
+                           "Its part number is not reused.")
+        ttk.Label(dlg.body,
+                  text="Delete permanently instead and the file, its mesh, its baselines and its "
+                       "audit trail are erased for good. This cannot be undone.",
+                  style="CardDanger.TLabel", wraplength=S(360), justify="left").pack(anchor="w")
+        done = {}
+
+        def pick(choice):
+            done["choice"] = choice
+            dlg.result = choice
+            dlg.destroy()
+
+        ttk.Button(dlg.body, text="Delete permanently", style="Danger.TButton",
+                   command=lambda: pick("permanent")).pack(anchor="w", pady=(S(12), 0))
+        ttk.Button(dlg.buttons, text="Archive", style="Accent.TButton",
+                   command=lambda: pick("archive")).pack(side="right")
+        ttk.Button(dlg.buttons, text="Cancel", command=dlg.cancel).pack(side="right", padx=(0, S(8)))
+        choice = dlg.show()
+        if choice == "archive":
             self.report(self._guard(delete_component, f))
+        elif choice == "permanent":
+            self.report(self._guard(delete_component, f, True))
 
     def action_new_folder(self):
         parent = self.current_folder
@@ -4032,6 +4101,17 @@ class AtelierApp:
         if self.confirm("Delete Folder", f"Delete folder '{rel}' and everything in it?\n\n"
                                          "It is moved to _History/_Deleted, not erased."):
             self.report(self._guard(delete_folder, rel))
+
+    def action_purge_deleted(self):
+        n = len(os.listdir(DELETED_DIR)) if os.path.isdir(DELETED_DIR) else 0
+        if not n:
+            self.log("The deleted archive (_History/_Deleted) is already empty.", "warn")
+            return
+        if self.confirm("Purge Deleted Archive",
+                        f"Permanently erase the {n} archived item(s) in _History/_Deleted?\n\n"
+                        "This cannot be undone. Deleted parts are gone for good; their part numbers "
+                        "are still not reused."):
+            self.report(self._guard(purge_deleted_archive))
 
     def action_history(self):
         f = self.selected
