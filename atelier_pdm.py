@@ -1433,12 +1433,17 @@ def rename_component(filename, new_part_name):
     return level, msg, (new_file if level == "ok" else filename)
 
 
-def open_in_cad(filename):
+def open_in_cad(filename, prefer=None):
+    """Open a sandbox/library copy in its CAD program. `prefer` names an app
+    to use for files that don't belong to one app themselves (STEP, STL...),
+    e.g. when the request comes from a plugin running inside that app."""
     local, lib = sandbox_path(filename), os.path.join(LOCAL_LIB_DIR, filename)
     target = local if os.path.exists(local) else lib if os.path.exists(lib) else None
     if not target:
         return "error", f"'{filename}' is not in your sandbox. Check it out first."
     app = cad_app_of(filename)
+    if app is None and prefer and prefer in CAD_APPS:
+        app = prefer
     exe = cad_launcher(app) if app else None
     where = CAD_APPS[app]["label"] if app else "its default program"
     try:
@@ -3185,10 +3190,10 @@ class AtelierApp:
                 n = counts.get(sub, 0)
                 icon, tags = self._folder_icon(sub, parts[i])
                 label = f"{icon}  {parts[i]}" + (f"   {n}" if n else "")
-                try:                        # top-level project folders show their revision (if on)
+                try:                        # project folders show their revision (if revisions are on)
                     _root_parts = [p for p in re.split(r"[\\/]+", PROJECT_ROOT_REL) if p]
-                    if (_v210.pr_on() and i + 1 == len(_root_parts)
-                            and [p.lower() for p in parts[:i + 1]] == [p.lower() for p in _root_parts]):
+                    if (_v210.pr_on() and i + 1 == len(_root_parts) + 1
+                            and [p.lower() for p in parts[:i]] == [p.lower() for p in _root_parts]):
                         rev = _v210.get_proj_rev(parts[i])
                         if rev:
                             label += f"   ·  {rev}"
@@ -4427,6 +4432,18 @@ class AtelierApp:
         ttk.Label(cbar, text=f"Config file: {os.path.join(VAULT_DIR, 'atelier_config.json')}",
                   style="CardMuted.TLabel").pack(side="left")
         ttk.Button(cbar, text="⟳  Detect again", command=lambda: (clear_tool_cache(), load_cad())).pack(side="right")
+
+        pvp_var = tk.BooleanVar(value=(get_setting("panel_with_physcad", "0") == "1"))
+
+        def toggle_physcad_panel():
+            run(set_setting("panel_with_physcad", "1" if pvp_var.get() else "0"), lambda: None)
+        ttk.Checkbutton(cad_pg, text="Also open Atelier's own docked panel when a file opens in PhysCAD",
+                        variable=pvp_var, command=toggle_physcad_panel,
+                        style="Dialog.TCheckbutton").pack(anchor="w", pady=(S(4), 0))
+        ttk.Label(cad_pg, text="Off (the usual choice): the Atelier plugin inside PhysCAD does that job, so "
+                               "the extra docked panel stays closed. On: both open — for when the plugin is "
+                               "turned off in PhysCAD's Preferences › Plugins.",
+                  style="CardMuted.TLabel", wraplength=S(840), justify="left").pack(anchor="w", pady=(S(2), 0))
 
         # ---- Security
         sp = page("  Security  ")

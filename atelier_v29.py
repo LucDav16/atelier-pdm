@@ -814,9 +814,50 @@ def handle_request(req):
         if not folder:
             return {"ok": False, "message": "No vault folder given. Use the Atelier panel's Save to Vault, or set a "
                                             "default folder (setting plugin_default_folder)."}
-        res = E.add_files_to_vault([src], folder, "Saved from the SolidCraft plugin")
+        try:                                        # an absolute folder (PhysCAD plugin) -> vault-relative
+            norm = os.path.normpath(folder)
+            if os.path.isabs(norm):
+                v = os.path.normpath(E.VAULT_DIR)
+                folder = os.path.relpath(norm, v) if norm.lower().startswith(v.lower()) else folder
+        except Exception:                                       # noqa: BLE001
+            pass
+        res = E.add_files_to_vault([src], folder, "Saved from the PhysCAD plugin")
         ok = any(l == "ok" for l, _m in res)
-        return {"ok": ok, "message": " ".join(m for _l, m in res)}
+        message = " ".join(_m for _l, _m in res)
+        name = os.path.basename(src)                # numbered names pass through add_files_to_vault unchanged
+        if ok and E.get_record(name) is None:       # the folder numbered it automatically - find the new name
+            stem = os.path.splitext(name)[0]
+            try:
+                with E.db() as c:
+                    row = c.execute("SELECT filename FROM files WHERE folder_path=? AND "
+                                    "(part_name LIKE ? OR filename LIKE ?) ORDER BY last_updated DESC LIMIT 1",
+                                    (folder, f"%{stem}%", f"%{stem}%")).fetchone()
+                if row:
+                    name = row[0]
+            except Exception:                                   # noqa: BLE001
+                log_error("plugin save_to_vault lookup")
+        if ok:
+            try:
+                E.INDEX.refresh()
+            except Exception:                                   # noqa: BLE001
+                pass
+            if req.get("description"):
+                rec = E.get_record(name) or {}
+                try:
+                    E.save_metadata(name, rec.get("part_name") or "", rec.get("part_number") or "",
+                                    str(req["description"]))
+                except Exception:                               # noqa: BLE001
+                    log_error("plugin save_to_vault description")
+            if req.get("checkout"):
+                try:
+                    with E.db() as c:
+                        c.execute("UPDATE files SET locked_by=? WHERE filename=?", (user(), name))
+                    E.log_audit(name, "Checked Out", (E.get_record(name) or {}).get("revision") or "",
+                                "Saved from the PhysCAD plugin")
+                    message += " Checked out to you."
+                except Exception:                               # noqa: BLE001
+                    log_error("plugin save_to_vault checkout")
+        return {"ok": ok, "message": message}
     if action == "show_app":
         try:
             mw = getattr(E, "_MAIN_WINDOW", None)
@@ -842,18 +883,20 @@ def handle_request(req):
     if not name:
         return {"ok": False, "message": f"'{os.path.basename(target)}' isn't in the vault. Use Save to Vault first."}
     if action == "open":
+        prefer = req.get("app") or ""               # e.g. the PhysCAD plugin asks for PhysCAD
+        if prefer not in getattr(E, "CAD_APPS", {}):
+            prefer = ""
         key = E.file_state(name)[0]
         if key in ("mine", "new", "lib") and os.path.exists(E.sandbox_path(name)):
-            res = E.open_in_cad(name)
+            res = E.open_in_cad(name, prefer or None)
             return {"ok": res[0] == "ok", "message": res[1], "file": name,
                     "mode": "edit" if res[0] == "ok" else ""}
         fl = sys.modules.get("atelier_flow")
         if fl is None or not hasattr(fl, "open_readonly"):
             return {"ok": False, "message": "Check the file out first, then open it."}
         try:
-            path = fl.open_readonly(name)
-            return {"ok": True, "message": f"Opened a read-only copy of '{name}'. Check it out to make changes.",
-                    "file": name, "mode": "readonly", "path": path}
+            level, msg = fl.open_readonly(name, prefer or None)
+            return {"ok": level == "ok", "message": msg, "file": name, "mode": "readonly"}
         except Exception as e:                                  # noqa: BLE001
             log_error("plugin open")
             return {"ok": False, "message": f"Could not open '{name}': {e}"}
@@ -886,6 +929,27 @@ def bridge_once():
     done = 0
     for n in names:
         src = os.path.join(req_dir, n)
+        try:
+            age = time.time() - os.stat(src).st_mtime
+        except OSError:
+            continue
+        if age > 600:
+            # The person gave up long ago (Atelier wasn't running). Answering
+            # stale save_to_vault / numbering requests would act on them now,
+            # so refuse them instead of acting.
+            rid = os.path.splitext(n)[0]
+            os.makedirs(resp_dir, exist_ok=True)
+            tmp = os.path.join(resp_dir, f"{rid}.tmp")
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"id": rid, "ok": False, "answered": time.strftime("%Y-%m-%d %H:%M:%S"),
+                           "message": "This request sat too long (Atelier PDM wasn't running). Try again."},
+                          f, indent=1)
+            os.replace(tmp, os.path.join(resp_dir, f"{rid}.json"))
+            try:
+                os.remove(src)
+            except OSError:
+                pass
+            continue
         claim = src + f".{os.getpid()}.working"
         try:
             os.replace(src, claim)                              # only one Atelier window handles each request

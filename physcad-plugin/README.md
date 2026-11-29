@@ -1,4 +1,4 @@
-# Atelier PDM — PhysCAD plugin (v1.3.0)
+# Atelier PDM — PhysCAD plugin (v1.4.0)
 
 A PhysCAD plugin that shows a part's properties (part number, part name,
 description, revision, project) in a right-hand panel, links to your
@@ -79,6 +79,13 @@ folder, because PhysCAD remembers approved folders per plugin.
   Assemblies) folder and click **Next part number** to preview the next
   number from the vault's numbering scheme, or **Reserve it** to allocate it
   for real. The number is filled into the Part number field.
+- **Save to vault** — click **Save to vault** (with a part name typed in) and
+  the panel reserves the next part number, asks PhysCAD to save the document
+  into Atelier's working folder under that number (`document.saveAs`), and
+  Atelier adds it to the vault, checked out to you.
+- **Open knows where it is** — files opened from the panel open in PhysCAD
+  (STEP and other neutral formats too), not whatever the Windows file
+  association picks.
 - All commands appear as one Undo step each when they change the model; errors
   are short and plain, per the guide's rules.
 
@@ -101,6 +108,8 @@ folder, because PhysCAD remembers approved folders per plugin.
 - `physcad.ui.openPanel(id)` / `physcad.ui.toast(text, kind)`
 - `physcad.model.document()` — reading the document (documented; return shape
   not specified in the guide)
+- `physcad.commands.run("document.saveAs", { path })` — saving the open
+  document into Atelier's working folder (a PhysCAD host command)
 - `physcad.storage.get/set` — persistence
 - `physcad.files.read/write/list/pickFolder` — vault files and the bridge
 - `physcad.events.on("documentOpened" | "documentSaved", fn)`

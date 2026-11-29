@@ -333,6 +333,47 @@ physcad.commands.register({
  * understands: ping, status, open, check_out, check_in, undo,
  * save_to_vault, next_number.
  * ==========================================================================*/
+/* Send one JSON request to the Atelier bridge and wait for the answer. */
+/* One request file + poll for the answer. Returns the answer, or null on timeout. */
+async function bridgeRoundTrip(root, req, tries, gap) {
+  var st = await statusOf(root);
+  var bridge = bridgeOf(st);
+  if (!bridge) {
+    throw new Error("Couldn't work out where the Atelier bridge is. Open Atelier PDM once so it "
+      + "refreshes, then try again.");
+  }
+  req.id = requestId();
+  await fileCall("write", bridge + "/requests/" + req.id + ".json", JSON.stringify(req, null, 1));
+  var respPath = bridge + "/responses/" + req.id + ".json";
+  for (var i = 0; i < tries; i++) {
+    await sleep(gap);
+    var text = null;
+    try { text = await physcad.files.read(respPath); } catch (e) { text = null; }
+    if (text) {
+      var out = null;
+      try { out = JSON.parse(text); } catch (e) { out = null; }
+      if (out) {
+        if (out.ok === false) throw new Error(out.message || "Atelier couldn't do that.");
+        return out;
+      }
+    }
+  }
+  return null;
+}
+
+async function askAtelier(root, req) {
+  var out = await bridgeRoundTrip(root, req, 30, 400);   // ~12 s, inside the guide's 15 s silence limit
+  if (out) return out;
+  /* Timed out. A quick ping tells "Atelier isn't running" from "too busy". */
+  var ping = await bridgeRoundTrip(root, { action: "ping" }, 8, 350);
+  if (ping) {
+    throw new Error("Atelier PDM didn't answer the " + req.action + " request, but it answers pings, "
+      + "so it is running. Try again in a moment.");
+  }
+  throw new Error("Atelier PDM isn't answering - it probably isn't running. Start Atelier PDM and "
+    + "leave its window open: it answers the plugin's requests about once a second while it runs.");
+}
+
 physcad.commands.register({
   id: "atelier_request",
   title: "Atelier PDM: Ask Atelier",
@@ -352,32 +393,66 @@ physcad.commands.register({
   async run(args) {
     var root = trimSlash(args && args.vaultPath);
     if (!root) throw new Error("Link the panel to your Atelier PDM vault first.");
-    var st = await statusOf(root);
-    var bridge = bridgeOf(st);
-    if (!bridge) {
-      throw new Error("Couldn't work out where the Atelier bridge is. Open Atelier PDM once so it "
-        + "refreshes, then try again.");
-    }
-    var id = requestId();
-    var req = { id: id, action: String(args.action || "").toLowerCase() };
+    var req = { action: String(args.action || "").toLowerCase() };
     if (args.file) req.file = args.file;
     if (args.folder) req.folder = args.folder;
     if (args.reserve) req.reserve = true;
-    await fileCall("write", bridge + "/requests/" + id + ".json", JSON.stringify(req, null, 1));
-    var respPath = bridge + "/responses/" + id + ".json";
-    for (var i = 0; i < 24; i++) {                  // ~8 s, inside the guide's silence limit
-      await sleep(350);
-      var text = null;
-      try { text = await physcad.files.read(respPath); } catch (e) { text = null; }
-      if (text) {
-        var out = null;
-        try { out = JSON.parse(text); } catch (e) { out = null; }
-        if (out) {
-          if (out.ok === false) throw new Error(out.message || "Atelier couldn't do that.");
-          return out;
-        }
-      }
+    req.app = "physcad";      // open STEP/STL copies in PhysCAD, not another program
+    return askAtelier(root, req);
+  },
+});
+
+/* Command: save the open document into the vault as a new numbered part.
+ * Reserves the next part number in the folder, asks PhysCAD to save the
+ * document into Atelier's working folder under that number, then asks
+ * Atelier to add it to the vault, checked out to the person. */
+physcad.commands.register({
+  id: "atelier_saveToVault",
+  title: "Atelier PDM: Save document to vault",
+  description: "Save the open document into the vault: reserve the next part number, save the file and add it to the vault, checked out to you.",
+  params: {
+    type: "object",
+    properties: {
+      vaultPath: { type: "string" },
+      folder: { type: "string" },
+      partName: { type: "string" },
+      description: { type: "string" },
+    },
+    required: ["vaultPath", "folder"],
+    additionalProperties: false,
+  },
+  async run(args) {
+    var root = trimSlash(args && args.vaultPath);
+    if (!root) throw new Error("Link the panel to your Atelier PDM vault first.");
+    var folder = trimSlash(args && args.folder);
+    if (!folder) throw new Error("Browse into a project's Parts or Assemblies folder first, then save.");
+    var partName = String((args && args.partName) || "")
+      .replace(/[\\/:*?"<>|]/g, " ").replace(/\s+/g, " ").trim();
+    if (!partName) throw new Error("Type a part name first, then save.");
+    var st = await statusOf(root);
+    var sandbox = trimSlash(st.sandbox || "");
+    if (!sandbox) {
+      throw new Error("Atelier's status file doesn't say where its working folder is. Open Atelier PDM "
+        + "once so it refreshes, then try again.");
     }
-    throw new Error("Atelier PDM didn't answer. Is the Atelier app running on this PC?");
+    /* 1. Reserve the next part number in that folder. */
+    var num = await askAtelier(root, { action: "next_number", folder: folder, reserve: true, app: "physcad" });
+    var pn = (num && num.number) || "";
+    if (!pn) throw new Error("Atelier didn't return a part number.");
+    /* 2. Ask PhysCAD to save the document under that number. */
+    var target = sandbox + (sandbox.indexOf("\\") >= 0 ? "\\" : "/") + pn + " " + partName + ".physcad";
+    try {
+      await physcad.commands.run("document.saveAs", { path: target });
+    } catch (e) {
+      throw new Error("PhysCAD couldn't save the document to " + target + " ("
+        + ((e && e.message) || e) + "). The part number " + pn + " was reserved for it.");
+    }
+    /* 3. Ask Atelier to add it to the vault, checked out to you. */
+    var out = await askAtelier(root, {
+      action: "save_to_vault", file: target, folder: folder, checkout: true,
+      description: String((args && args.description) || ""), app: "physcad",
+    });
+    return { number: pn, file: target, message: (out && out.message)
+      || ("Saved as '" + pn + " " + partName + ".physcad' and checked out to you.") };
   },
 });

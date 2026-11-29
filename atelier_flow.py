@@ -462,9 +462,14 @@ def make_readonly_copy(name):
     return os.path.join(readonly_dir(), name), len(files)
 
 
-def open_readonly(name):
+def open_readonly(name, prefer=None):
+    """Open a protected copy. `prefer` names an app to use for files that
+    don't belong to one app themselves (STEP, STL...), e.g. when the request
+    comes from the plugin running inside that app."""
     path, n = make_readonly_copy(name)
     app_key = E.cad_app_of(name)
+    if app_key is None and prefer and prefer in getattr(E, "CAD_APPS", {}):
+        app_key = prefer
     exe = None
     try:
         exe = E.cad_launcher(app_key) if app_key else None

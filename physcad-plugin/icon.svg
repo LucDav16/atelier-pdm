@@ -1,8 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
-  <!-- Atelier PDM: a part box with a document tag -->
-  <rect x="3" y="9" width="20" height="20" rx="2" fill="#2f6fde"/>
-  <path d="M3 11 L13 3 L31 3 L21 11 Z" fill="#5b8ff0"/>
-  <path d="M23 9 L31 3 L31 21 L23 29 Z" fill="#3d7ae6"/>
-  <rect x="7" y="15" width="12" height="3" rx="1.5" fill="#ffffff"/>
-  <rect x="7" y="21" width="8" height="3" rx="1.5" fill="#cfe0fb"/>
+  <!-- Atelier PDM: the cube mark, as a line icon that takes the toolbar's colour -->
+  <g fill="none" stroke="currentcolor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round">
+    <polygon points="16,2 30,9 30,23 16,30 2,23 2,9"/>
+    <polyline points="2,9 16,16 30,9"/>
+    <line x1="16" y1="16" x2="16" y2="30"/>
+    <polygon points="16,8.6 23.7,12.4 16,16.2 8.3,12.4"/>
+    <polyline points="8.3,12.4 8.3,20 16,23.8"/>
+    <polyline points="23.7,12.4 23.7,20 16,23.8"/>
+  </g>
 </svg>

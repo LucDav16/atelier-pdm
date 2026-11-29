@@ -2220,6 +2220,15 @@ def start_panel(app_key):
             return False
     except Exception:                                           # noqa: BLE001
         pass
+    if app_key == "physcad":
+        # The Atelier plugin inside PhysCAD does this job in PhysCAD itself, so
+        # the docked panel only starts when it is asked for (Administration ›
+        # CAD Apps). Turn the plugin off in PhysCAD to use only the docked panel.
+        try:
+            if E.get_setting("panel_with_physcad", "0") != "1":
+                return False
+        except Exception:                                       # noqa: BLE001
+            return False
     cmd = launcher_command("--panel", app_key, "--launch")
     if not cmd:
         return False

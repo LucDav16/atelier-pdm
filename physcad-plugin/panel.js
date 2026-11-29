@@ -6,7 +6,8 @@
  * The panel links to the Atelier PDM vault (a setup wizard walks through it the first
  * time), browses it with part numbers grouped like Atelier's tree, and talks to the
  * running Atelier app through its JSON request bridge: open, check out, check in,
- * undo, part numbering, and bringing Atelier to the front. Link / Refresh / Open
+ * undo, part numbering, saving the open document into the vault, and bringing
+ * Atelier to the front. Link / Refresh / Open
  * Atelier / Unlink live in the ⚙ menu.
  */
 var FIELDS = ["partNumber", "partName", "description", "revision", "project"];
@@ -377,6 +378,33 @@ async function nextNumber(reserve) {
   }
 }
 
+/* ------------------------------------------------------ save into the vault */
+
+/* Saves the open document into the vault: the plugin reserves the next part
+ * number in the folder being browsed, asks PhysCAD to save the document into
+ * Atelier's working folder under that number, and Atelier adds it to the
+ * vault, checked out to you. */
+async function saveToVault() {
+  if (!vaultPath || !vaultFolder) return;
+  var part = inputs.partName.value.trim();
+  if (!part) {
+    folderNote.textContent = "Type a part name first, then Save to vault.";
+    return;
+  }
+  try {
+    folderNote.textContent = "Reserving a number and saving…";
+    var r = await physcad.commands.run("atelier_saveToVault",
+      { vaultPath: vaultPath, folder: vaultFolder, partName: part,
+        description: inputs.description.value });
+    folderNote.textContent = (r && r.message) || "";
+    await physcad.ui.toast((r && r.message) || "Saved into the vault.", "success");
+    await refreshVault();
+  } catch (e) {
+    folderNote.textContent = "";
+    await physcad.ui.toast((e && e.message) || "Couldn't save into the vault.", "error");
+  }
+}
+
 /* -------------------------------------------------------------- document */
 
 async function reload() {
@@ -425,6 +453,7 @@ btnIn.addEventListener("click", function () { act("check_in"); });
 btnUndo.addEventListener("click", function () { act("undo"); });
 document.getElementById("peekNum").addEventListener("click", function () { nextNumber(false); });
 document.getElementById("reserveNum").addEventListener("click", function () { nextNumber(true); });
+document.getElementById("saveVault").addEventListener("click", saveToVault);
 
 // Refresh whenever the document changes or the selection moves.
 physcad.events.on("documentOpened", reload);
