@@ -435,13 +435,24 @@ physcad.commands.register({
       ? folder.slice(root.length).replace(/^[\\/]+/, "") : folder;
     if (!rel) throw new Error("Browse into a project's Parts or Assemblies folder first, then save.");
 
-    /* 1. The exact .physcad contents of the open document. */
+    /* 1. The exact .physcad contents of the open document.
+     * document.getJson answers { json: "<the document as JSON>" } - unwrap
+     * it; a bare string or a plain document object is accepted too. */
     var json = "", haveJson = false;
     try {
       var raw = await physcad.commands.run("document.getJson", {});
       if (typeof raw === "string" && raw) { json = raw; haveJson = true; }
-      else if (raw && typeof raw === "object") { json = JSON.stringify(raw); haveJson = true; }
+      else if (raw && typeof raw === "object") {
+        var inner = raw.json;
+        if (typeof inner !== "string" || !inner) inner = raw.document || raw.doc || raw.data;
+        if (typeof inner === "string" && inner) { json = inner; haveJson = true; }
+        else if (raw.format || raw.features || raw.components) {
+          json = JSON.stringify(raw); haveJson = true;   // already a document
+        }
+      }
     } catch (e) { /* an older PhysCAD: fall back to the Save As dialog below */ }
+    /* Safety: only write something that really is a .physcad document. */
+    if (haveJson && (!/^\s*\{/.test(json) || json.indexOf('"format"') < 0)) haveJson = false;
 
     if (haveJson) {
       /* 2. The next part number in this folder (peeked, not reserved: the

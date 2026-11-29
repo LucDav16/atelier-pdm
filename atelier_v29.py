@@ -857,6 +857,10 @@ def handle_request(req):
                     message += " Checked out to you."
                 except Exception:                               # noqa: BLE001
                     log_error("plugin save_to_vault checkout")
+            try:                                                # the checkout must be visible
+                E.INDEX.refresh()                               # to the next request (open!)
+            except Exception:                                   # noqa: BLE001
+                pass
         return {"ok": ok, "message": message}
     if action == "show_app":
         try:
@@ -887,6 +891,16 @@ def handle_request(req):
         if prefer not in getattr(E, "CAD_APPS", {}):
             prefer = ""
         key = E.file_state(name)[0]
+        if key == "mine" and not os.path.exists(E.sandbox_path(name)):
+            try:                    # saved from the plugin: checked out to you, but no
+                info = E.INDEX.files.get(name)   # sandbox copy was made yet - make one
+                if info:
+                    E.safe_copy(info.path, E.sandbox_path(name))
+                    stl = os.path.splitext(info.path)[0] + ".stl"
+                    if os.path.exists(stl):
+                        E.safe_copy(stl, os.path.splitext(E.sandbox_path(name))[0] + ".stl")
+            except Exception:                                   # noqa: BLE001
+                log_error("plugin open sandbox copy")
         if key in ("mine", "new", "lib") and os.path.exists(E.sandbox_path(name)):
             res = E.open_in_cad(name, prefer or None)
             return {"ok": res[0] == "ok", "message": res[1], "file": name,
