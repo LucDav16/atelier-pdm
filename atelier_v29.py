@@ -924,6 +924,14 @@ def handle_request(req):
     fn = {"check_out": E.check_out, "check_in": E.check_in, "undo": E.undo_check_out}.get(action)
     if fn is None:
         return {"ok": False, "message": f"Unknown request '{action}'."}
+    if action == "check_in" and not os.path.exists(E.sandbox_path(name)):
+        try:                        # saved from the plugin: checked out to you, but the
+            rec0 = E.get_record(name) or {}     # sandbox copy was never made - make it
+            info0 = E.INDEX.files.get(name)
+            if rec0.get("locked_by") == E.USER_NAME and info0:
+                E.safe_copy(info0.path, E.sandbox_path(name))
+        except Exception:                                       # noqa: BLE001
+            log_error("plugin check_in sandbox copy")
     args = (name,) if action == "undo" else (name, req.get("comment") or "From the SolidCraft plugin")
     res = fn(*args)
     try:

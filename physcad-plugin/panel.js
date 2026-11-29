@@ -66,7 +66,10 @@ function rootNorm() {
 }
 
 function fileState(name) {
-  var rec = statusFiles[name];
+  /* The status file keys files by name alone; the panel's selected name is
+   * a vault-relative path, so look the record up by the base name. */
+  var base = String(name || "").split(/[\\/]/).pop();
+  var rec = statusFiles[base] || statusFiles[name];
   if (!rec) return { text: "", locked: "" };
   var by = rec.locked_by || "";
   if (!by) return { text: "Available", locked: "" };
@@ -389,7 +392,8 @@ async function saveToVault() {
   try {
     folderNote.textContent = "Saving into the vault…";
     var r = await physcad.commands.run("atelier_saveToVault",
-      { vaultPath: vaultPath, folder: vaultFolder, description: inputs.description.value });
+      { vaultPath: vaultPath, folder: vaultFolder,
+        partName: inputs.partName.value, description: inputs.description.value });
     folderNote.textContent = (r && r.message) || "";
     await physcad.ui.toast((r && r.message) || "Saved into the vault.", "success");
     await refreshVault();
@@ -419,7 +423,8 @@ async function reload() {
 /* The vault's revision of the selected part, noted in the Revision field. */
 function noteVaultRevision() {
   if (!selected) return;
-  var rec = statusFiles[selected];
+  var base = selected.split(/[\\/]/).pop();
+  var rec = statusFiles[base] || statusFiles[selected];
   if (rec && rec.revision) {
     inputs.revision.value = rec.revision;
   }

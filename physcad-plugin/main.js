@@ -39,6 +39,10 @@ function pick(obj, names) {
   return "";
 }
 
+/* A vault part number at the front of a name, e.g. "01_0009 Cheesecake"
+ * (the same pattern Atelier's parse_pn uses). */
+var PN_RE = /^(\d{2,3}_(?:A\d{3}|\d{4}))(?![0-9A-Za-z])\s*(.*)$/;
+
 function readPropsFromDocument(doc) {
   if (!doc || typeof doc !== "object") return null;
   var sources = [doc, doc.properties, doc.metadata, doc.attributes];
@@ -51,6 +55,15 @@ function readPropsFromDocument(doc) {
     out.description = out.description || pick(s, ["description", "desc"]);
     out.revision = out.revision || pick(s, ["revision", "rev"]);
     out.project = out.project || pick(s, ["project", "projectName", "project_name"]);
+  }
+  /* PhysCAD names a reopened document after its file, so the number comes
+   * back inside the name ("01_0009 Cheesecake") - split it out again. */
+  if (!out.partNumber && out.partName) {
+    var m = PN_RE.exec(out.partName);
+    if (m) {
+      out.partNumber = m[1];
+      out.partName = m[2] || m[1];
+    }
   }
   return out;
 }
@@ -419,6 +432,7 @@ physcad.commands.register({
     properties: {
       vaultPath: { type: "string" },
       folder: { type: "string" },
+      partName: { type: "string" },
       description: { type: "string" },
     },
     required: ["vaultPath", "folder"],
@@ -460,10 +474,12 @@ physcad.commands.register({
       var num = await askAtelier(root, { action: "next_number", folder: rel });
       var pn = String((num && num.number) || "").trim();
       if (!pn) throw new Error("Atelier didn't return a part number for that folder.");
-      /* 3. The file name: "<number> <document name>.physcad". */
+      /* 3. The file name: "<number> <part name>.physcad". The name typed in
+       * the panel wins (it lands in the vault record via the file name);
+       * otherwise the document's own name. */
       var doc = null;
       try { doc = await physcad.model.document(); } catch (e2) { doc = null; }
-      var docName = String((doc && (doc.name || doc.partName)) || "")
+      var docName = String((args && args.partName) || (doc && (doc.name || doc.partName)) || "")
         .replace(/[\\/:*?"<>|]+/g, "-").trim() || "Untitled";
       var sep = root.indexOf("\\") >= 0 ? "\\" : "/";
       var fname = pn + " " + docName + ".physcad";
