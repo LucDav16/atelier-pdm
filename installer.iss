@@ -50,13 +50,12 @@ Source: "atelier_solidcraft.ico"; DestDir: "{app}\icons"; DestName: "vault_solid
 Source: "atelier_physcad.ico"; DestDir: "{app}\icons"; DestName: "vault_physcad.ico"; Flags: ignoreversion
 Source: "atelier_cam.ico"; DestDir: "{app}\icons"; DestName: "vault_cam.ico"; Flags: ignoreversion
 Source: "atelier.ico"; DestDir: "{app}\icons"; DestName: "vault_app.ico"; Flags: ignoreversion
-Source: "solidcraft-plugin\atelier-pdm\plugin.json"; DestDir: "{app}\plugins\SolidCraft\atelier-pdm"; Flags: ignoreversion; Tasks: scplugin
-Source: "solidcraft-plugin\atelier-pdm\atelier-pdm.wasm"; DestDir: "{app}\plugins\SolidCraft\atelier-pdm"; Flags: ignoreversion; Tasks: scplugin
+Source: "solidcraft-plugin\atelier-pdm-plugin.zip"; DestDir: "{app}\plugins\SolidCraft"; Flags: ignoreversion; Tasks: scplugin
 Source: "solidcraft-plugin\INSTALL PLUGINS.txt"; DestDir: "{app}\plugins"; Flags: ignoreversion; Tasks: scplugin pcplugin
 Source: "physcad-plugin\*"; Excludes: "README.md"; DestDir: "{app}\plugins\PhysCAD\atelier-pdm"; Flags: ignoreversion; Tasks: pcplugin
 
 [Run]
-Filename: "{cmd}"; Parameters: "/C if not exist ""{localappdata}\SolidCraft\plugins"" mkdir ""{localappdata}\SolidCraft\plugins"" && xcopy /E /I /Y ""{app}\plugins\SolidCraft\atelier-pdm"" ""{localappdata}\SolidCraft\plugins\atelier-pdm"""; Flags: runhidden; Tasks: scplugin
+Filename: "{cmd}"; Parameters: "/C if not exist ""{localappdata}\SolidCraft\plugins"" mkdir ""{localappdata}\SolidCraft\plugins"" && copy /Y ""{app}\plugins\SolidCraft\atelier-pdm-plugin.zip"" ""{localappdata}\SolidCraft\plugins"" && powershell -NoProfile -Command ""Expand-Archive -LiteralPath '{localappdata}\SolidCraft\plugins\atelier-pdm-plugin.zip' -DestinationPath '{localappdata}\SolidCraft\plugins\atelier-pdm' -Force"""; Flags: runhidden; Tasks: scplugin
 
 [Icons]
 ; Each shortcut has its own icon and taskbar ID (matching the launcher), so they never share a taskbar button.

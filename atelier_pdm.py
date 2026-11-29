@@ -1944,6 +1944,41 @@ def parse_stl_file(filepath, max_faces=2500):
 
 _MESH_CACHE = {}
 
+MESH_PREVIEW_FACES = 8000          # the canvas draws one polygon per face: past this it crawls
+
+
+def _decimate_mesh(v, f, target=MESH_PREVIEW_FACES):
+    """Vertex-clustering decimation for the preview: snaps vertices onto a grid and merges
+    the triangles that collapse into the same cells. Keeps the shape, drops the density.
+    Returns (verts, faces, True) or (v, f, False) when already light enough."""
+    if len(f) <= target:
+        return v, f, False
+    xs, ys, zs = zip(*v)
+    x0, y0, z0 = min(xs), min(ys), min(zs)
+    d = max(max(xs) - x0, max(ys) - y0, max(zs) - z0) or 1.0
+    r = 32                                            # grid cells per axis; coarsened until it fits
+    for _ in range(5):
+        cell_v, cell_i, keys = {}, {}, []
+        for idx, (vx, vy, vz) in enumerate(v):
+            k = (int((vx - x0) / d * r), int((vy - y0) / d * r), int((vz - z0) / d * r))
+            keys.append(k)
+            if k not in cell_v:                       # keep the first real vertex per cell
+                cell_v[k] = (vx, vy, vz)
+                cell_i[k] = len(cell_v) - 1
+        nf, seen = [], set()
+        for i1, i2, i3, nrm in f:
+            k1, k2, k3 = keys[i1], keys[i2], keys[i3]
+            if k1 == k2 or k2 == k3 or k1 == k3:
+                continue
+            key = (k1, k2, k3) if k1 < k3 else (k3, k2, k1)
+            if key in seen:
+                continue
+            seen.add(key)
+            nf.append((cell_i[k1], cell_i[k2], cell_i[k3], nrm))
+        if len(nf) <= target or r <= 3:
+            return list(cell_v.values()), nf, True
+        r = max(3, int(r * (target / len(nf)) ** 0.5))   # faces ~ 1/r²: coarsen and retry
+
 
 def load_mesh(path):
     """Cached by path + modification time. Returns dict or None."""
@@ -1958,10 +1993,14 @@ def load_mesh(path):
     mesh = None
     if v and f:
         xs, ys, zs = zip(*v)
+        full = len(f)
+        v, f, simplified = _decimate_mesh(v, f)
         mesh = {"v": v, "f": f,
                 "c": ((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2, (min(zs) + max(zs)) / 2),
                 "d": max(max(xs) - min(xs), max(ys) - min(ys), max(zs) - min(zs)) or 1.0,
                 "n": len(f)}
+        if simplified:
+            mesh["full"] = full
     _MESH_CACHE[path] = (mtime, mesh)
     return mesh
 
@@ -3531,7 +3570,8 @@ class AtelierApp:
         mesh = load_mesh(stl) if stl else None
         if mesh:
             src = "sandbox" if is_under(stl, LOCAL_WORKSPACE) else "vault"
-            self.preview_mode.configure(text=f"3D mesh · {mesh['n']:,} faces · {src}")
+            faces = f"{mesh['n']:,} of {mesh['full']:,} faces" if mesh.get("full") else f"{mesh['n']:,} faces"
+            self.preview_mode.configure(text=f"3D mesh · {faces} · {src}")
             render_mesh(c, mesh, w, h, t, self.cam)
         else:
             self.preview_mode.configure(text="No mesh")
@@ -4017,6 +4057,17 @@ class AtelierApp:
                 "A few seconds each. Assemblies convert only if their part files sit in the same folder.",
                 parent=self.root):
             return
+        numbered = sum(1 for p in files if is_numbered_name(os.path.splitext(os.path.basename(p))[0]))
+        if numbered:
+            renumber = not messagebox.askyesno(
+                "Convert & Import",
+                f"{numbered} of the {len(files)} file(s) already carry a part number in their name "
+                "(e.g. 01_0009…).\n\n"
+                "Yes - keep those numbers (a file whose number is already in the vault is skipped).\n"
+                "No - ignore them and give every file the next number in the folder.",
+                parent=self.root)
+        else:
+            renumber = False
         win = tk.Toplevel(self.root)
         win.title("Convert & Import")
         win.transient(self.root)
@@ -4040,9 +4091,9 @@ class AtelierApp:
             self.refresh_all()
 
         threading.Thread(target=self._convert_import_worker, daemon=True,
-                         args=(cli, files, folder, bar, label, done)).start()
+                         args=(cli, files, folder, bar, label, done, renumber)).start()
 
-    def _convert_import_worker(self, cli, files, folder, bar, label, done):
+    def _convert_import_worker(self, cli, files, folder, bar, label, done, renumber=False):
         base = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "Atelier PDM")
         os.makedirs(base, exist_ok=True)
         # Dutchman asks for 2048 MiB of plugin memory; give the headless run the same ceiling.
@@ -4064,6 +4115,8 @@ class AtelierApp:
             self.root.after(0, lambda i=i, n=total, nm=name: (bar.config(value=i - 1),
                              label.config(text=f"{i} of {n}:  {nm}")))
             stem = os.path.splitext(name)[0]
+            if renumber and is_numbered_name(stem):
+                stem = clean_part_name(stem) or stem      # strip '01_0009 ' so the vault gives the next number
             out = os.path.join(tmp, stem + ".sc")
             job = os.path.join(tmp, "job.json")
             try:
