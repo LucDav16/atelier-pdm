@@ -402,15 +402,23 @@ fn button(label: &str, entry: &str) -> ButtonSpec {
 
 impl UiGuest for Plugin {
     fn describe() -> Declarations {
-        let toolbar = Widget::Toolbar(vec![
+        // Three short rows of buttons so a narrow (docked right) panel never
+        // clips them: navigation, locking, then numbering and the app.
+        let row1 = Widget::Toolbar(vec![
             button("Refresh", "refresh"),
             button("Up", "up"),
             button("Open", "open"),
+        ]);
+        let row2 = Widget::Toolbar(vec![
             button("Check out", "check-out"),
             button("Check in", "check-in"),
             button("Undo", "undo"),
+        ]);
+        let row3 = Widget::Toolbar(vec![
             button("Next number", "next-number"),
+            button("Save", "save-to-vault"),
             button("Atelier", "show-app"),
+            button("Hide", "toggle-panel"),
         ]);
         let table = Widget::Table(TableSpec {
             bind: "/parts".into(),
@@ -435,7 +443,7 @@ impl UiGuest for Plugin {
                 on_change: None,
             }],
         });
-        let group = Widget::Group(vec![1, 2, 3]);
+        let group = Widget::Group(vec![1, 2, 3, 4, 5]);
         Declarations {
             ui_version: 1,
             panels: vec![PanelSpec {
@@ -446,7 +454,9 @@ impl UiGuest for Plugin {
                     root: 0,
                     nodes: vec![
                         Node { widget: group },
-                        Node { widget: toolbar },
+                        Node { widget: row1 },
+                        Node { widget: row2 },
+                        Node { widget: row3 },
                         Node { widget: table },
                         Node { widget: status },
                     ],

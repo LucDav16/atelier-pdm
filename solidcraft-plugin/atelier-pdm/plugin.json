@@ -1,7 +1,7 @@
 {
   "id": "atelier-pdm",
   "name": "Atelier PDM",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Browse the Atelier PDM vault, open parts, check out and in, take the next part number and save to the vault - right inside SolidCraft.",
   "capabilities": ["commands@0.2", "ui@0.1", "user-storage@0.1", "design@0.1"],
   "runtime": {
@@ -34,8 +34,9 @@
       {
         "label": "Atelier",
         "icon": "icons/atelier.svg",
-        "entries": ["refresh", "open", "check-out", "check-in", "undo",
-                     "next-number", "reserve-number", "save-to-vault", "show-app", "toggle-panel"]
+        "entries": ["about", "browse", "refresh", "select", "open", "check-out",
+                     "check-in", "undo", "next-number", "reserve-number",
+                     "save-to-vault", "up", "show-app", "toggle-panel"]
       }
     ],
     "ui": {
@@ -45,16 +46,22 @@
         "title": "Atelier PDM",
         "zones": ["right", "left", "bottom"],
         "layout": {"root": 0, "nodes": [
-          {"widget": {"group": [1, 2, 3]}},
+          {"widget": {"group": [1, 2, 3, 4, 5]}},
           {"widget": {"toolbar": [
             {"label": "Refresh", "icon": null, "entry": "refresh"},
             {"label": "Up", "icon": null, "entry": "up"},
-            {"label": "Open", "icon": null, "entry": "open"},
+            {"label": "Open", "icon": null, "entry": "open"}
+          ]}},
+          {"widget": {"toolbar": [
             {"label": "Check out", "icon": null, "entry": "check-out"},
             {"label": "Check in", "icon": null, "entry": "check-in"},
-            {"label": "Undo", "icon": null, "entry": "undo"},
+            {"label": "Undo", "icon": null, "entry": "undo"}
+          ]}},
+          {"widget": {"toolbar": [
             {"label": "Next number", "icon": null, "entry": "next-number"},
-            {"label": "Atelier", "icon": null, "entry": "show-app"}
+            {"label": "Save", "icon": null, "entry": "save-to-vault"},
+            {"label": "Atelier", "icon": null, "entry": "show-app"},
+            {"label": "Hide", "icon": null, "entry": "toggle-panel"}
           ]}},
           {"widget": {"table": {
             "bind": "/parts",
