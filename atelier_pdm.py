@@ -4765,6 +4765,22 @@ class AtelierApp:
                                "turned off in PhysCAD's Preferences › Plugins.",
                   style="CardMuted.TLabel", wraplength=S(840), justify="left").pack(anchor="w", pady=(S(2), 0))
 
+        ah_var = tk.BooleanVar(value=bool(load_settings().get("panel_autohide", True)))
+
+        def toggle_panel_autohide():
+            # Merged save: panels own keys in the same file (overlay position,
+            # recent files), so read it fresh instead of writing a stale copy.
+            fresh = load_settings()
+            fresh["panel_autohide"] = bool(ah_var.get())
+            save_settings(fresh)
+        ttk.Checkbutton(cad_pg, text="Auto-hide the Atelier panel when the mouse leaves it "
+                        "(it tucks to the screen edge and flies out on mouse-over)",
+                        variable=ah_var, command=toggle_panel_autohide,
+                        style="Dialog.TCheckbutton").pack(anchor="w", pady=(S(4), 0))
+        ttk.Label(cad_pg, text="On by default. Applies the next time a panel opens; a running panel's pin "
+                               "button (or right-click › Auto-hide when the mouse leaves) changes it straight away.",
+                  style="CardMuted.TLabel", wraplength=S(840), justify="left").pack(anchor="w", pady=(S(2), 0))
+
         # ---- Local files
         lp = page("  Local files  ")
         cl_var = tk.BooleanVar(value=bool(self.settings.get("clear_local_on_check_in")))

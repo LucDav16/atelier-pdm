@@ -1,14 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
   <!-- Atelier PDM logo: transparent grey wireframe cube around a solid blue centre cube -->
-  <g stroke="#8e9faf" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" fill="none">
-    <path d="M32 4L60 18L60 46L32 60L4 46L4 18Z"/>
-    <path d="M32 4L32 32"/>
-    <path d="M4 46L32 32"/>
-    <path d="M60 46L32 32"/>
+  <g stroke="#8e9faf" stroke-width="3.6" stroke-linejoin="round" stroke-linecap="round" fill="none">
+    <path d="M32 5L59 19L59 45L32 59L5 45L5 19Z"/>
+    <path d="M32 5L32 32"/>
+    <path d="M5 45L32 32"/>
+    <path d="M59 45L32 32"/>
   </g>
-  <g stroke="#34465b" stroke-width="1.2" stroke-linejoin="round">
-    <path d="M32 18L46 25L32 32L18 25Z" fill="#b9ddf8"/>
-    <path d="M18 25L32 32L32 46L18 39Z" fill="#328bd3"/>
-    <path d="M46 25L46 39L32 46L32 32Z" fill="#236ead"/>
+  <g stroke="#34465b" stroke-width="1.6" stroke-linejoin="round">
+    <path d="M32 19L45 25.5L32 32L19 25.5Z" fill="#b9ddf8"/>
+    <path d="M19 25.5L32 32L32 45L19 38.5Z" fill="#328bd3"/>
+    <path d="M45 25.5L45 38.5L32 45L32 32Z" fill="#236ead"/>
   </g>
 </svg>
