@@ -1,7 +1,7 @@
 {
   "id": "atelier-pdm",
   "name": "Atelier PDM",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Browse the Atelier PDM vault, open parts, check out and in, take the next part number and save to the vault - right inside SolidCraft.",
   "capabilities": ["commands@0.2", "ui@0.1", "user-storage@0.1", "design@0.1"],
   "runtime": {
@@ -46,7 +46,7 @@
         "title": "Atelier PDM",
         "zones": ["right", "left", "bottom"],
         "layout": {"root": 0, "nodes": [
-          {"widget": {"group": [1, 2, 3, 4, 5]}},
+          {"widget": {"group": [1, 2, 3, 4, 5, 6]}},
           {"widget": {"toolbar": [
             {"label": "Refresh", "icon": null, "entry": "refresh"},
             {"label": "Up", "icon": null, "entry": "up"},
@@ -76,6 +76,12 @@
             "on_select": "select",
             "on_edit": null
           }}},
+          {"widget": {"form": {"bind": "/info", "fields": [
+            {"key": "part", "label": "Selected", "kind": "text", "choices": [], "on_change": null},
+            {"key": "rev", "label": "Rev", "kind": "text", "choices": [], "on_change": null},
+            {"key": "state", "label": "State", "kind": "text", "choices": [], "on_change": null},
+            {"key": "folder", "label": "Folder", "kind": "text", "choices": [], "on_change": null}
+          ]}}},
           {"widget": {"form": {"bind": "/status", "fields": [
             {"key": "msg", "label": "Atelier", "kind": "text", "choices": [], "on_change": null}
           ]}}}

@@ -20,8 +20,11 @@ const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
 const GRANT: &str = "atelier";
 const BRIDGE: &str = "_Atelier/plugin";
 const PANEL: &str = "atelier";
-const POLL_ROUNDS: u32 = 30;
-const POLL_SPIN: u64 = 220_000_000; // ~200 ms of guest work per round on this class of machine
+// Polling is a busy-spin (the plugin world has no sleep). Fuel is charged
+// ~15 units per spin iteration, so keep the wait short: 12 rounds of ~150 ms
+// is about 2 s and roughly 30e9 of the 100e9 fuel a run may spend.
+const POLL_ROUNDS: u32 = 12;
+const POLL_SPIN: u64 = 165_000_000;
 
 // ---------- small helpers ----------
 
@@ -107,7 +110,8 @@ fn bridge(action: &str, body: Value) -> Result<Value, PluginError> {
         spin(POLL_SPIN);
     }
     Err(refused(format!(
-        "Atelier PDM didn't answer (waited about 6 s). Is Atelier PDM running with this working folder?"
+        "Atelier PDM didn't answer (waited about 2 s). Is Atelier PDM 3.2.1 or newer \
+         running with this working folder? Older Atelier builds don't answer the plugin."
     )))
 }
 
@@ -173,7 +177,9 @@ fn show_status(msg: &str) -> Result<(), PluginError> {
 fn show_listing(folder: &str, folders: &[Value], items: &[Value], msg: &str) -> Result<(), PluginError> {
     let mut data: Vec<Datum> = Vec::new();
     data.push(text_datum("/status/msg".into(), msg));
-    data.push(text_datum("/folder/name".into(), folder_label(folder).as_str()));
+    data.push(text_datum("/info/folder".into(), folder_label(folder).as_str()));
+    data.push(text_datum("/info/part".into(), ""));
+    LAST_ROWS.lock().unwrap_or_else(|e| e.into_inner()).clear();
     let mut i = 0usize;
     for row in folders {
         let name = row.get("name").and_then(|v| v.as_str()).unwrap_or("");
@@ -197,15 +203,40 @@ fn show_listing(folder: &str, folders: &[Value], items: &[Value], msg: &str) -> 
         let file = g("file");
         let dir = g("part_number");
         data.push(Datum { path: format!("/parts/{i}/id"), value: Cell::Text(file.clone()) });
-        data.push(Datum { path: format!("/parts/{i}/number"), value: Cell::Text(if dir.is_empty() { file.clone() } else { dir }) });
+        data.push(Datum { path: format!("/parts/{i}/number"), value: Cell::Text(if dir.is_empty() { file.clone() } else { dir.clone() }) });
         data.push(text_datum(format!("/parts/{i}/name"), &g("part_name")));
         data.push(text_datum(format!("/parts/{i}/rev"), &g("revision")));
         data.push(text_datum(format!("/parts/{i}/state"), &state));
+        LAST_ROWS.lock().unwrap_or_else(|e| e.into_inner()).push((
+            file, dir, g("part_name"), g("revision"), state,
+        ));
         i += 1;
     }
     ui::clear_data(PANEL)?;
     ui::set_data(PANEL, &data)?;
     ui::show_panel(PANEL, true)
+}
+
+/// The rows of the last listing, so selecting one can fill the panel's
+/// Selected field. (id, number, name, rev, state)
+static LAST_ROWS: std::sync::Mutex<Vec<(String, String, String, String, String)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Fill the panel's Selected fields from the row the user clicked.
+fn show_selected(file: &str) {
+    let guard = LAST_ROWS.lock().unwrap_or_else(|e| e.into_inner());
+    let row = guard.iter().find(|(id, ..)| id == file);
+    let (number, name, rev, state) = match row {
+        Some((_id, n, nm, r, s)) => (n.clone(), nm.clone(), r.clone(), s.clone()),
+        None => (String::new(), file.to_string(), String::new(), String::new()),
+    };
+    drop(guard);
+    let label = if name.is_empty() { number.clone() } else { format!("{number} {name}") };
+    let _ = ui::set_data(PANEL, &[
+        text_datum("/info/part".into(), &label),
+        text_datum("/info/rev".into(), &rev),
+        text_datum("/info/state".into(), &state),
+    ]);
 }
 
 fn folder_label(folder: &str) -> String {
@@ -269,7 +300,13 @@ impl EntryGuest for Plugin {
                 let out = browse_to(&parent_of(&last_folder()))?;
                 Ok(json!({ "folder": out.get("folder").cloned().unwrap_or(json!("")) }).to_string())
             }
-            "select" => Ok(json!({ "selected": params.get("row").cloned().unwrap_or(json!(null)) }).to_string()),
+            "select" => {
+                let row = params.get("row").and_then(|v| v.as_str()).unwrap_or("");
+                if !row.is_empty() {
+                    show_selected(row);
+                }
+                Ok(json!({ "selected": params.get("row").cloned().unwrap_or(json!(null)) }).to_string())
+            }
             "open" => {
                 let name = selected_row(&params)?;
                 if let Some(sub) = name.strip_prefix("dir:") {
@@ -433,6 +470,17 @@ impl UiGuest for Plugin {
             on_select: Some("select".into()),
             on_edit: None,
         });
+        // The Selected form: what the user last clicked, plus the current
+        // folder, so the panel says where you are and what you're on.
+        let info = Widget::Form(FormSpec {
+            bind: "/info".into(),
+            fields: vec![
+                Field { key: "part".into(), label: "Selected".into(), kind: FieldKind::Text, choices: vec![], on_change: None },
+                Field { key: "rev".into(), label: "Rev".into(), kind: FieldKind::Text, choices: vec![], on_change: None },
+                Field { key: "state".into(), label: "State".into(), kind: FieldKind::Text, choices: vec![], on_change: None },
+                Field { key: "folder".into(), label: "Folder".into(), kind: FieldKind::Text, choices: vec![], on_change: None },
+            ],
+        });
         let status = Widget::Form(FormSpec {
             bind: "/status".into(),
             fields: vec![Field {
@@ -443,7 +491,7 @@ impl UiGuest for Plugin {
                 on_change: None,
             }],
         });
-        let group = Widget::Group(vec![1, 2, 3, 4, 5]);
+        let group = Widget::Group(vec![1, 2, 3, 4, 5, 6]);
         Declarations {
             ui_version: 1,
             panels: vec![PanelSpec {
@@ -458,6 +506,7 @@ impl UiGuest for Plugin {
                         Node { widget: row2 },
                         Node { widget: row3 },
                         Node { widget: table },
+                        Node { widget: info },
                         Node { widget: status },
                     ],
                 },
