@@ -409,9 +409,11 @@ async function act(action, quiet) {
 }
 
 /* Open: Atelier prepares the copy (check-out, sandbox copy) and hands back
- * the path; the plugin then loads it into this running PhysCAD with
- * document.open {path} — Atelier launching PhysCAD.exe can't reach an app
- * that is already running. */
+ * the path. The plugin then reads the file with physcad.files.read (the
+ * permitted route) and loads it into the running PhysCAD with
+ * document.new + document.load — plugins are refused document.open {path}
+ * ("plugins use files only through physcad.files"), and Atelier launching
+ * PhysCAD.exe can't reach an app that is already running. */
 async function openSelected() {
   if (!selected) return;
   try {
@@ -424,21 +426,29 @@ async function openSelected() {
       return;
     }
     var opened = false;
-    if (r && r.path) {
+    if (r && r.path && /\.physcad$/i.test(r.path)) {
       try {
-        await physcad.commands.run("document.open", { path: r.path });
-        opened = true;
-      } catch (e2) { /* older PhysCAD without a path-arg open: fall through */ }
+        var text = await physcad.files.read(r.path);
+        if (text && /^\s*\{/.test(text)) {
+          var stem = r.path.split(/[\\/]/).pop().replace(/\.[^.]+$/, "");
+          await physcad.commands.run("document.new", { name: stem });
+          await physcad.commands.run("document.load", { json: text });
+          try { await physcad.commands.run("document.rename", { name: stem }); } catch (e3) { /* keep the loaded name */ }
+          opened = true;
+        }
+      } catch (e2) { /* fall back to Atelier's own launch below */ }
     }
     if (!opened) {
-      /* Fallback: let Atelier launch the program (works when PhysCAD is closed). */
+      /* Fallback (STEP, mesh files, older PhysCAD): let Atelier launch the
+       * program — works while PhysCAD is closed. */
       var r2 = await physcad.commands.run("atelier_request",
         { vaultPath: vaultPath, action: "open", file: selected });
       fileNote.textContent = (r2 && r2.message) || "";
+      await physcad.ui.toast((r2 && r2.message) || "Opened.", "success");
     } else {
       fileNote.textContent = (r && r.message) || "Opened.";
+      await physcad.ui.toast("Opened '" + selected.split(/[\\/]/).pop() + "' in PhysCAD.", "success");
     }
-    await physcad.ui.toast(opened ? "Opened in PhysCAD." : ((r && r.message) || "Opened."), "success");
     await refreshVault();
     await fillFromVault();
   } catch (e) {
