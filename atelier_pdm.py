@@ -1062,6 +1062,51 @@ def check_out(filename, comment=""):
     return "ok", msg
 
 
+def sandbox_strays():
+    """Loose files in the working folder that belong to no checked-out part.
+    Returns (strays, kept): the names safe to clear, and the names to keep.
+    Bookkeeping folders (_Atelier, _Library, _Discarded, ...) and the settings
+    file are never touched."""
+    strays, kept = [], []
+    try:
+        names = sorted(os.listdir(LOCAL_WORKSPACE))
+    except OSError:
+        return strays, kept
+    for n in names:
+        p = os.path.join(LOCAL_WORKSPACE, n)
+        if not os.path.isfile(p) or n.startswith("_") or n.lower() == "atelier_settings.json":
+            continue
+        base = n[:-4] if n.lower().endswith(".stl") else n
+        rec = get_record(base)
+        if rec and rec.get("locked_by"):
+            kept.append(n)
+        else:
+            strays.append(n)
+    return strays, kept
+
+
+def clear_local_files():
+    """Tidy the working folder: move every loose file that is not checked out
+    into _Discarded, so the folder holds only what you have out right now.
+    Nothing is deleted outright and the vault is not touched."""
+    strays, kept = sandbox_strays()
+    os.makedirs(DISCARD_DIR, exist_ok=True)
+    moved, errors = 0, []
+    for n in strays:
+        try:
+            dst = unique_path(os.path.join(DISCARD_DIR, f"{now_stamp()}_{n}"))
+            os.replace(os.path.join(LOCAL_WORKSPACE, n), dst)
+            moved += 1
+        except OSError as e:
+            errors.append(f"{n}: {e}")
+    msg = f"Moved {moved} local file(s) to _Discarded."
+    if kept:
+        msg += f" {len(kept)} checked-out file(s) kept."
+    if errors:
+        return "warn", msg + " Some could not be moved (open in a CAD app?): " + "; ".join(errors[:3])
+    return "ok", msg
+
+
 def check_in(filename, comment=""):
     local = sandbox_path(filename)
     if not os.path.exists(local):
@@ -1114,7 +1159,17 @@ def check_in(filename, comment=""):
     log_audit(filename, "Added to Vault" if first_check_in else "Check-In", rev, comment)
     INDEX.export_status()
     where = f" into '{folder}'" if first_check_in else ""
-    return "ok", f"Checked in '{filename}'{where} (Rev {rev}).{mesh_note}"
+    note = ""
+    if load_settings().get("clear_local_on_check_in"):
+        stl = os.path.splitext(local)[0] + ".stl"
+        try:
+            os.remove(local)
+            if os.path.exists(stl):
+                os.remove(stl)
+            note = " Local copy cleared."
+        except OSError:
+            note = " (Local copy kept - the file is open.)"
+    return "ok", f"Checked in '{filename}'{where} (Rev {rev}).{mesh_note}{note}"
 
 
 def undo_check_out(filename):
@@ -4354,6 +4409,7 @@ class AtelierApp:
         m.add_command(label="Change password…", command=self.action_change_password,
                       state="normal" if has_acct else "disabled")
         m.add_command(label="Switch user…", command=self.action_switch_user, state="normal" if lr else "disabled")
+        m.add_command(label="🧹  Clear local files…", command=self.action_clear_local)
         m.add_separator()
         m.add_command(label="⚙  Administration…", command=self.action_admin)
 
@@ -4409,6 +4465,27 @@ class AtelierApp:
         else:
             messagebox.showerror(APP_NAME, "\n".join(m for l, m in results if l == "error") or "Export failed.",
                                  parent=self.root)
+
+    def action_clear_local(self):
+        """Move every working-folder copy that is not checked out into _Discarded."""
+        strays, kept = sandbox_strays()
+        if not strays:
+            messagebox.showinfo(APP_NAME, "The working folder is already tidy - nothing to clear.",
+                                parent=self.root)
+            return
+        msg = (f"Move {len(strays)} local file(s) to _Discarded?\n\n"
+               "Files checked out to you are kept, and the vault is not touched.")
+        if kept:
+            msg += f"\n\n{len(kept)} checked-out file(s) will be kept."
+        if not messagebox.askyesno(APP_NAME, msg, parent=self.root):
+            return
+        self.root.config(cursor="watch")
+        self.root.update()
+        try:
+            res = clear_local_files()
+        finally:
+            self.root.config(cursor="")
+        self.report(res)
 
     def action_admin(self):
         if not self.ensure_admin():
@@ -4687,6 +4764,44 @@ class AtelierApp:
                                "the extra docked panel stays closed. On: both open — for when the plugin is "
                                "turned off in PhysCAD's Preferences › Plugins.",
                   style="CardMuted.TLabel", wraplength=S(840), justify="left").pack(anchor="w", pady=(S(2), 0))
+
+        # ---- Local files
+        lp = page("  Local files  ")
+        cl_var = tk.BooleanVar(value=bool(self.settings.get("clear_local_on_check_in")))
+
+        def toggle_clear_local():
+            self.settings["clear_local_on_check_in"] = cl_var.get()
+            save_settings(self.settings)
+        ttk.Checkbutton(lp, text="Clear the local copy when a file is checked in",
+                        variable=cl_var, command=toggle_clear_local,
+                        style="Dialog.TCheckbutton").pack(anchor="w")
+        ttk.Label(lp, text="After a successful check-in the copy in your working folder is removed, so the "
+                           "folder never fills up with parts the vault already holds. The file stays open in "
+                           "your CAD app - only the folder copy goes.",
+                  style="CardMuted.TLabel", wraplength=S(840), justify="left").pack(anchor="w", pady=(S(2), S(14)))
+        ttk.Label(lp, text=f"Working folder: {LOCAL_WORKSPACE}", style="CardTitle.TLabel").pack(anchor="w")
+
+        def do_clear_local():
+            strays, kept = sandbox_strays()
+            if not strays:
+                messagebox.showinfo(APP_NAME, "The working folder is already tidy - nothing to clear.",
+                                    parent=dlg)
+                regrab()
+                return
+            msg = (f"Move {len(strays)} local file(s) to _Discarded?\n\n"
+                   "Files checked out to you are kept, and the vault is not touched.")
+            if kept:
+                msg += f"\n\n{len(kept)} checked-out file(s) will be kept."
+            if not messagebox.askyesno(APP_NAME, msg, parent=dlg):
+                regrab()
+                return
+            run(clear_local_files(), lambda: self.refresh_all())
+            regrab()
+        lbar = bar(lp)
+        ttk.Label(lbar, text="Clear local files tidies the working folder on this PC: every copy that is not "
+                             "checked out moves to _Discarded.",
+                  style="CardMuted.TLabel", wraplength=S(600), justify="left").pack(side="left")
+        ttk.Button(lbar, text="🧹  Clear local files…", command=do_clear_local).pack(side="right")
 
         # ---- Security
         sp = page("  Security  ")
