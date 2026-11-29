@@ -1,11 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
-  <!-- Atelier PDM mark: the cube, in Atelier's grey and blue -->
-  <g stroke="#0d1422" stroke-width="0.6" stroke-linejoin="round">
-    <polygon points="16,2 30,9 16,16 2,9" fill="#e2e8f0"/>
-    <polygon points="2,9 16,16 16,30 2,23" fill="#46536b"/>
-    <polygon points="30,9 30,23 16,30 16,16" fill="#4cb5f5"/>
-    <polygon points="16,8.6 23.7,12.4 16,16.2 8.3,12.4" fill="#4cb5f5" opacity="0.35"/>
-    <polyline points="8.3,12.4 8.3,20 16,23.8 23.7,20 23.7,12.4" fill="none" stroke="#e2e8f0" stroke-width="1.2"/>
-    <line x1="16" y1="16.2" x2="16" y2="23.8" stroke="#e2e8f0" stroke-width="1.2"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Atelier PDM mark: the cube, in SolidCraft's icon palette -->
+  <g stroke="#34465b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M32 4L60 18L32 32L4 18Z" fill="#e2e8ef"/>
+    <path d="M4 18L32 32L32 60L4 46Z" fill="#8e9faf"/>
+    <path d="M60 18L60 46L32 60L32 32Z" fill="#328bd3"/>
+    <path d="M32 17.2L47.4 24.8L32 32.4L16.6 24.8Z" fill="#236ead" opacity="0.35"/>
+    <path d="M16.6 24.8L16.6 40L32 47.6L47.4 40L47.4 24.8" fill="none" stroke="#236ead"/>
+    <path d="M32 32.4L32 47.6" fill="none" stroke="#236ead"/>
   </g>
 </svg>

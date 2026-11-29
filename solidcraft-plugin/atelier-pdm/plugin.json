@@ -8,27 +8,27 @@
     "module": "atelier-pdm.wasm",
     "commands": ["doc.open", "doc.info", "file.save"],
     "entries": [
-      {"name": "about", "effect": "read", "input_schema": {"type": "object", "properties": {}}},
-      {"name": "browse", "effect": "edit", "input_schema": {"type": "object", "properties": {
+      {"name": "about", "effect": "read", "input_schema": { "x-solidcraft-icon": "icons/atelier.svg","type": "object", "properties": {}}},
+      {"name": "browse", "effect": "edit", "input_schema": { "x-solidcraft-icon": "icons/atelier.svg","type": "object", "properties": {
         "folder": {"type": "string", "title": "Vault folder", "default": ""}
       }}},
-      {"name": "refresh", "effect": "edit", "input_schema": {"type": "object", "properties": {}}},
-      {"name": "select", "effect": "read", "input_schema": {"type": "object", "properties": {}}},
-      {"name": "open", "effect": "edit", "input_schema": {"type": "object", "properties": {}}},
-      {"name": "check-out", "effect": "edit", "input_schema": {"type": "object", "properties": {}}},
-      {"name": "check-in", "effect": "edit", "input_schema": {"type": "object", "properties": {
+      {"name": "refresh", "effect": "edit", "input_schema": { "x-solidcraft-icon": "icons/atelier.svg","type": "object", "properties": {}}},
+      {"name": "select", "effect": "read", "input_schema": { "x-solidcraft-icon": "icons/atelier.svg","type": "object", "properties": {}}},
+      {"name": "open", "effect": "edit", "input_schema": { "x-solidcraft-icon": "icons/atelier.svg","type": "object", "properties": {}}},
+      {"name": "check-out", "effect": "edit", "input_schema": { "x-solidcraft-icon": "icons/atelier.svg","type": "object", "properties": {}}},
+      {"name": "check-in", "effect": "edit", "input_schema": { "x-solidcraft-icon": "icons/atelier.svg","type": "object", "properties": {
         "comment": {"type": "string", "title": "Comment", "default": "From the SolidCraft plugin"}
       }}},
-      {"name": "undo", "effect": "edit", "input_schema": {"type": "object", "properties": {}}},
-      {"name": "next-number", "effect": "edit", "input_schema": {"type": "object", "properties": {}}},
-      {"name": "reserve-number", "effect": "edit", "input_schema": {"type": "object", "properties": {}}},
-      {"name": "save-to-vault", "effect": "edit", "input_schema": {"type": "object", "additionalProperties": true, "properties": {
+      {"name": "undo", "effect": "edit", "input_schema": { "x-solidcraft-icon": "icons/atelier.svg","type": "object", "properties": {}}},
+      {"name": "next-number", "effect": "edit", "input_schema": { "x-solidcraft-icon": "icons/atelier.svg","type": "object", "properties": {}}},
+      {"name": "reserve-number", "effect": "edit", "input_schema": { "x-solidcraft-icon": "icons/atelier.svg","type": "object", "properties": {}}},
+      {"name": "save-to-vault", "effect": "edit", "input_schema": { "x-solidcraft-icon": "icons/atelier.svg","type": "object", "additionalProperties": true, "properties": {
         "description": {"type": "string", "title": "Description", "default": ""},
         "checkout": {"type": "boolean", "title": "Check out after saving", "default": true}
       }}},
-      {"name": "up", "effect": "edit", "input_schema": {"type": "object", "properties": {}}},
-      {"name": "show-app", "effect": "edit", "input_schema": {"type": "object", "properties": {}}},
-      {"name": "toggle-panel", "effect": "edit", "input_schema": {"type": "object", "properties": {}}}
+      {"name": "up", "effect": "edit", "input_schema": { "x-solidcraft-icon": "icons/atelier.svg","type": "object", "properties": {}}},
+      {"name": "show-app", "effect": "edit", "input_schema": { "x-solidcraft-icon": "icons/atelier.svg","type": "object", "properties": {}}},
+      {"name": "toggle-panel", "effect": "edit", "input_schema": { "x-solidcraft-icon": "icons/atelier.svg","type": "object", "properties": {}}}
     ],
     "ribbon_groups": [
       {
