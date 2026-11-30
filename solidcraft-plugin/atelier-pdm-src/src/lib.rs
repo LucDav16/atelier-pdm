@@ -77,27 +77,38 @@ fn selected_row(params: &Value) -> Result<String, PluginError> {
 }
 
 // ---------- the bridge ----------
-/// Answers to requests queued by earlier runs, as (action, response).
-static DRAINED: std::sync::Mutex<Vec<(String, Value)>> = std::sync::Mutex::new(Vec::new());
+/// Answers to requests queued by earlier runs, as (action, key, response) where
+/// key is the request's folder or file, so several queued "list" answers can
+/// sit side by side.
+static DRAINED: std::sync::Mutex<Vec<(String, String, Value)>> = std::sync::Mutex::new(Vec::new());
+
+/// The key a response is matched by: the request's folder or file.
+fn req_key(action: &str, body: &Value) -> String {
+    if action == "list" {
+        body.get("folder").and_then(|v| v.as_str()).unwrap_or("").to_string()
+    } else {
+        body.get("file").and_then(|v| v.as_str()).unwrap_or("").to_string()
+    }
+}
 
 /// Read the responses Atelier wrote for requests earlier runs queued, and
-/// drop the ones that are in. Called at the start of every entry run.
+/// drop the ones that are in. Called at the start of every bridge call.
 fn drain_pending() {
-    let pending: Vec<(String, String)> = match user_storage::get("pending_bridge") {
+    let pending: Vec<(String, String, String)> = match user_storage::get("pending_bridge") {
         Ok(Some(v)) => serde_json::from_str(&v).unwrap_or_default(),
         _ => Vec::new(),
     };
-    let mut drained: Vec<(String, Value)> = Vec::new();
-    let mut still: Vec<(String, String)> = Vec::new();
-    for (id, action) in pending {
+    let mut drained: Vec<(String, String, Value)> = Vec::new();
+    let mut still: Vec<(String, String, String)> = Vec::new();
+    for (id, action, key) in pending {
         let path = format!("{BRIDGE}/responses/{id}.json");
         match files::read_file(GRANT, &path) {
             Ok(bytes) if !bytes.is_empty() => {
                 if let Ok(out) = serde_json::from_slice::<Value>(&bytes) {
-                    drained.push((action, out));
+                    drained.push((action, key, out));
                 }
             }
-            _ => still.push((id, action)),
+            _ => still.push((id, action, key)),
         }
     }
     if still.is_empty() {
@@ -105,17 +116,23 @@ fn drain_pending() {
     } else {
         let _ = user_storage::set("pending_bridge", &json!(still).to_string());
     }
-    *DRAINED.lock().unwrap_or_else(|e| e.into_inner()) = drained;
+    // merge, don't replace: bridge() may be called several times per run
+    let mut d = DRAINED.lock().unwrap_or_else(|e| e.into_inner());
+    for entry in drained {
+        if !d.iter().any(|(a, k, _)| a == &entry.0 && k == &entry.1) {
+            d.push(entry);
+        }
+    }
 }
 
 /// Remember a queued request so a later run can drain its answer.
-fn remember_pending(id: &str, action: &str) {
-    let mut pending: Vec<(String, String)> = match user_storage::get("pending_bridge") {
+fn remember_pending(id: &str, action: &str, key: &str) {
+    let mut pending: Vec<(String, String, String)> = match user_storage::get("pending_bridge") {
         Ok(Some(v)) => serde_json::from_str(&v).unwrap_or_default(),
         _ => Vec::new(),
     };
-    pending.push((id.to_string(), action.to_string()));
-    if pending.len() > 8 {
+    pending.push((id.to_string(), action.to_string(), key.to_string()));
+    if pending.len() > 12 {
         pending.remove(0);
     }
     let _ = user_storage::set("pending_bridge", &json!(pending).to_string());
@@ -146,11 +163,12 @@ fn bridge(action: &str, body: Value) -> Result<Value, PluginError> {
     // Pick up answers to requests earlier runs queued. Only called from
     // edit-effect entries: read entries may not use user-storage at all.
     drain_pending();
-    // An answer to an earlier queued request of the same action?
+    // An answer to an earlier queued request of the same action and key?
+    let key = req_key(action, &body);
     {
         let mut d = DRAINED.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(pos) = d.iter().position(|(a, _)| a == action) {
-            let (_, out) = d.remove(pos);
+        if let Some(pos) = d.iter().position(|(a, k, _)| a == action && k == &key) {
+            let (_, _, out) = d.remove(pos);
             return Ok(out);
         }
     }
@@ -197,7 +215,7 @@ fn bridge(action: &str, body: Value) -> Result<Value, PluginError> {
              Preferences > Plugins > Atelier PDM, point 'atelier' at Atelier's working folder."
         )));
     }
-    remember_pending(&id, action);
+    remember_pending(&id, action, &key);
     Ok(json!({
         "ok": true, "queued": true, "id": id,
         "message": "Queued - Atelier PDM answers within about a second; press Refresh (or the button again) to see the result.",
@@ -318,14 +336,16 @@ static LAST_ROWS: std::sync::Mutex<Vec<(String, String, String, String, String)>
 
 /// Fill the panel's Selected fields from the row the user clicked.
 fn show_selected(file: &str) {
+    let display = file.strip_prefix("dir:").unwrap_or(file);
     let guard = LAST_ROWS.lock().unwrap_or_else(|e| e.into_inner());
     let row = guard.iter().find(|(id, ..)| id == file);
     let (number, name, rev, state) = match row {
         Some((_id, n, nm, r, s)) => (n.clone(), nm.clone(), r.clone(), s.clone()),
-        None => (String::new(), file.to_string(), String::new(), String::new()),
+        None => (String::new(), display.to_string(), String::new(), String::new()),
     };
     drop(guard);
     let label = if name.is_empty() { number.clone() } else { format!("{number} {name}") };
+    let label = if label.is_empty() { display.to_string() } else { label };
     let _ = ui::set_data(PANEL, &[
         text_datum("/info/part".into(), &label),
         text_datum("/info/rev".into(), &rev),
@@ -372,6 +392,17 @@ fn browse_to(folder: &str) -> Result<Value, PluginError> {
     let msg = out.get("message").and_then(|v| v.as_str()).unwrap_or("").to_string();
     remember_folder(&got);
     show_listing(&got, &folders, &items, &msg)?;
+    // Prefetch the child folders' listings, so opening a folder row next is
+    // answered instantly (SolidCraft publishes file writes only when a run
+    // succeeds, so a request can only be answered on a later run).
+    for row in folders.iter().take(3) {
+        let name = row.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        if name.is_empty() {
+            continue;
+        }
+        let child = if got.is_empty() { name.to_string() } else { format!("{got}/{name}") };
+        let _ = bridge("list", json!({ "folder": child }));
+    }
     Ok(out)
 }
 
