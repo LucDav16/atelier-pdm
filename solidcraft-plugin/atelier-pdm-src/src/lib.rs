@@ -21,11 +21,16 @@ const GRANT: &str = "atelier";
 const BRIDGE: &str = "_Atelier/plugin";
 const PANEL: &str = "atelier";
 // Polling is a busy-spin (the plugin world has no sleep). Fuel is charged
-// ~15 units per spin iteration, so keep the wait short: 24 rounds of ~150 ms
-// is about 4 s and roughly 60e9 of the 100e9 fuel a run may spend. Atelier
-// answers about once a second, so 2 s was too tight - a normal poll cycle
-// could miss the deadline.
-const POLL_ROUNDS: u32 = 24;
+// ~15 units per spin iteration, so keep the wait short: 12 rounds of ~150 ms
+// is about 2 s and roughly 30e9 of the 100e9 fuel a run may spend.
+//
+// Why the bridge is asynchronous: SolidCraft stages a plugin's file writes
+// and publishes them only when the run succeeds, so Atelier (outside the
+// run) can never see a request during the run that wrote it. The plugin
+// therefore writes the request, waits briefly in case a host publishes
+// mid-run, and otherwise returns "queued": the run succeeds, the request is
+// published, Atelier answers it, and the NEXT run drains the response.
+const POLL_ROUNDS: u32 = 12;
 const POLL_SPIN: u64 = 165_000_000;
 
 // ---------- small helpers ----------
@@ -72,11 +77,83 @@ fn selected_row(params: &Value) -> Result<String, PluginError> {
 }
 
 // ---------- the bridge ----------
+/// Answers to requests queued by earlier runs, as (action, response).
+static DRAINED: std::sync::Mutex<Vec<(String, Value)>> = std::sync::Mutex::new(Vec::new());
+
+/// Read the responses Atelier wrote for requests earlier runs queued, and
+/// drop the ones that are in. Called at the start of every entry run.
+fn drain_pending() {
+    let pending: Vec<(String, String)> = match user_storage::get("pending_bridge") {
+        Ok(Some(v)) => serde_json::from_str(&v).unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    let mut drained: Vec<(String, Value)> = Vec::new();
+    let mut still: Vec<(String, String)> = Vec::new();
+    for (id, action) in pending {
+        let path = format!("{BRIDGE}/responses/{id}.json");
+        match files::read_file(GRANT, &path) {
+            Ok(bytes) if !bytes.is_empty() => {
+                if let Ok(out) = serde_json::from_slice::<Value>(&bytes) {
+                    drained.push((action, out));
+                }
+            }
+            _ => still.push((id, action)),
+        }
+    }
+    if still.is_empty() {
+        let _ = user_storage::remove("pending_bridge");
+    } else {
+        let _ = user_storage::set("pending_bridge", &json!(still).to_string());
+    }
+    *DRAINED.lock().unwrap_or_else(|e| e.into_inner()) = drained;
+}
+
+/// Remember a queued request so a later run can drain its answer.
+fn remember_pending(id: &str, action: &str) {
+    let mut pending: Vec<(String, String)> = match user_storage::get("pending_bridge") {
+        Ok(Some(v)) => serde_json::from_str(&v).unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    pending.push((id.to_string(), action.to_string()));
+    if pending.len() > 8 {
+        pending.remove(0);
+    }
+    let _ = user_storage::set("pending_bridge", &json!(pending).to_string());
+}
+
+/// True when `out` is the "queued, not answered yet" marker.
+fn is_queued(out: &Value) -> bool {
+    out.get("queued") == Some(&json!(true))
+}
+
+/// Show a queued marker in the panel's status line and reply with it.
+fn queued_reply(out: &Value) -> Result<String, PluginError> {
+    let msg = out.get("message").and_then(|v| v.as_str()).unwrap_or("Queued.").to_string();
+    show_status(&msg)?;
+    Ok(json!({ "queued": true, "message": msg }).to_string())
+}
+
 /// One request - response round trip through the working folder's bridge.
 /// The request id is a hash of the action, its params and a counter kept in
 /// the bridge folder, so every run's id is fresh (no stale answers) yet the
 /// first run on a fresh copy - as in the test fixtures - is deterministic.
+///
+/// SolidCraft publishes a plugin's file writes only when the run succeeds, so
+/// Atelier cannot see the request during this run. If no answer arrives
+/// within the short poll, the request is remembered as pending and a "queued"
+/// marker is returned; the next run drains the answer (see drain_pending).
 fn bridge(action: &str, body: Value) -> Result<Value, PluginError> {
+    // Pick up answers to requests earlier runs queued. Only called from
+    // edit-effect entries: read entries may not use user-storage at all.
+    drain_pending();
+    // An answer to an earlier queued request of the same action?
+    {
+        let mut d = DRAINED.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(pos) = d.iter().position(|(a, _)| a == action) {
+            let (_, out) = d.remove(pos);
+            return Ok(out);
+        }
+    }
     let mut req = body;
     let counter = bump_counter()?;
     let id = format!("{:08x}", fnv1a(&format!("{action}|{counter}|{req}")));
@@ -91,8 +168,8 @@ fn bridge(action: &str, body: Value) -> Result<Value, PluginError> {
 
     // Poll for the answer. Each round burns a little guest time between host
     // calls, so the wait stays inside the run's fuel and deadline.
-    for round in 0..POLL_ROUNDS {
-        let _ = round;
+    let mut last_read_err = String::new();
+    for _round in 0..POLL_ROUNDS {
         if control::cancelled() {
             return Err(PluginError::Cancelled);
         }
@@ -107,14 +184,24 @@ fn bridge(action: &str, body: Value) -> Result<Value, PluginError> {
                 }
                 return Ok(out);
             }
-            _ => {}
+            Ok(_) => {}
+            Err(e) => last_read_err = err_msg(e),
         }
         spin(POLL_SPIN);
     }
-    Err(refused(format!(
-        "Atelier PDM didn't answer (waited about 4 s). Is Atelier PDM 3.2.1 or newer \
-         running with this working folder? Older Atelier builds don't answer the plugin."
-    )))
+    if last_read_err.contains("permission denied") {
+        // Read-effect runs (a form's Preview) may not touch files at all.
+        return Err(refused(format!(
+            "{last_read_err} - a read-only preview can't reach Atelier, press Run. \
+             In a real Run this means the plugin's 'atelier' folder isn't approved: \
+             Preferences > Plugins > Atelier PDM, point 'atelier' at Atelier's working folder."
+        )));
+    }
+    remember_pending(&id, action);
+    Ok(json!({
+        "ok": true, "queued": true, "id": id,
+        "message": "Queued - Atelier PDM answers within about a second; press Refresh (or the button again) to see the result.",
+    }))
 }
 
 /// A files-interface refusal is almost always the folder grant: say what to do.
@@ -273,6 +360,12 @@ fn remember_folder(folder: &str) {
 /// List a vault folder through the bridge and show it.
 fn browse_to(folder: &str) -> Result<Value, PluginError> {
     let out = bridge("list", json!({ "folder": folder }))?;
+    if is_queued(&out) {
+        // Atelier hasn't answered yet; keep the current listing.
+        let msg = out.get("message").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        show_status(&msg)?;
+        return Ok(out);
+    }
     let got = out.get("folder").and_then(|v| v.as_str()).unwrap_or(folder).to_string();
     let folders = out.get("folders").and_then(|v| v.as_array()).cloned().unwrap_or_default();
     let items = out.get("items").and_then(|v| v.as_array()).cloned().unwrap_or_default();
@@ -324,6 +417,9 @@ impl EntryGuest for Plugin {
                     return Ok(json!({ "folder": child }).to_string());
                 }
                 let resp = bridge("open", json!({ "file": name, "no_launch": true }))?;
+                if is_queued(&resp) {
+                    return queued_reply(&resp);
+                }
                 let mode = resp.get("mode").and_then(|v| v.as_str()).unwrap_or("").to_string();
                 let rel = resp.get("rel").and_then(|v| v.as_str())
                     .ok_or_else(|| refused("Atelier didn't say where your copy of the part is."))?;
@@ -340,6 +436,9 @@ impl EntryGuest for Plugin {
             "check-out" => {
                 let name = selected_row(&params)?;
                 let resp = bridge("check-out", json!({ "file": name }))?;
+                if is_queued(&resp) {
+                    return queued_reply(&resp);
+                }
                 let msg = resp.get("message").and_then(|v| v.as_str()).unwrap_or("Checked out.").to_string();
                 browse_to(&last_folder())?;
                 show_status(&msg)?;
@@ -349,6 +448,9 @@ impl EntryGuest for Plugin {
                 let name = selected_row(&params)?;
                 let comment = param_str(&params, "comment").unwrap_or_else(|| "From the SolidCraft plugin".into());
                 let resp = bridge("check-in", json!({ "file": name, "comment": comment }))?;
+                if is_queued(&resp) {
+                    return queued_reply(&resp);
+                }
                 let msg = resp.get("message").and_then(|v| v.as_str()).unwrap_or("Checked in.").to_string();
                 browse_to(&last_folder())?;
                 show_status(&msg)?;
@@ -357,6 +459,9 @@ impl EntryGuest for Plugin {
             "undo" => {
                 let name = selected_row(&params)?;
                 let resp = bridge("undo", json!({ "file": name }))?;
+                if is_queued(&resp) {
+                    return queued_reply(&resp);
+                }
                 let msg = resp.get("message").and_then(|v| v.as_str()).unwrap_or("Check-out undone.").to_string();
                 browse_to(&last_folder())?;
                 show_status(&msg)?;
@@ -365,6 +470,9 @@ impl EntryGuest for Plugin {
             "next-number" | "reserve-number" => {
                 let folder = last_folder();
                 let resp = bridge("next-number", json!({ "folder": folder, "reserve": entry == "reserve-number" }))?;
+                if is_queued(&resp) {
+                    return queued_reply(&resp);
+                }
                 let pn = resp.get("number").and_then(|v| v.as_str()).unwrap_or("").to_string();
                 let msg = resp.get("message").and_then(|v| v.as_str()).unwrap_or("").to_string();
                 show_status(&msg)?;
@@ -375,6 +483,9 @@ impl EntryGuest for Plugin {
             }
             "show-app" => {
                 let resp = bridge("show-app", json!({}))?;
+                if is_queued(&resp) {
+                    return queued_reply(&resp);
+                }
                 let msg = resp.get("message").and_then(|v| v.as_str()).unwrap_or("Atelier PDM is in front.").to_string();
                 Ok(json!({ "message": msg }).to_string())
             }
@@ -416,6 +527,9 @@ fn save_to_vault(params: &Value) -> Result<String, PluginError> {
     let row = param_str(params, "row").unwrap_or_default();
     if !row.is_empty() && stem == row {
         let resp = bridge("save_over", json!({ "file": row }))?;
+        if is_queued(&resp) {
+            return queued_reply(&resp);
+        }
         let msg = resp.get("message").and_then(|v| v.as_str()).unwrap_or("Saved.").to_string();
         browse_to(&last_folder())?;
         show_status(&msg)?;
@@ -428,6 +542,9 @@ fn save_to_vault(params: &Value) -> Result<String, PluginError> {
     let resp = bridge("save-to-vault", json!({
         "file": path, "folder": folder, "description": description, "checkout": checkout
     }))?;
+    if is_queued(&resp) {
+        return queued_reply(&resp);
+    }
     let msg = resp.get("message").and_then(|v| v.as_str()).unwrap_or("Saved to the vault.").to_string();
     browse_to(&folder)?;
     show_status(&msg)?;

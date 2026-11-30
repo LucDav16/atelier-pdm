@@ -1066,6 +1066,19 @@ def bridge_once():
         names = sorted(n for n in os.listdir(req_dir) if n.lower().endswith(".json"))
     except OSError:
         return 0
+    # Answers to plugin requests older than 15 min are of no use anymore
+    # (the plugin drains them on its next run at the latest); drop them so
+    # the responses folder doesn't grow forever.
+    try:
+        for n in os.listdir(resp_dir):
+            p = os.path.join(resp_dir, n)
+            try:
+                if n.lower().endswith(".json") and time.time() - os.stat(p).st_mtime > 900:
+                    os.remove(p)
+            except OSError:
+                pass
+    except OSError:
+        pass
     done = 0
     for n in names:
         src = os.path.join(req_dir, n)

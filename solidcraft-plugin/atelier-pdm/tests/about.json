@@ -1,1 +1,1 @@
-{"entry": "about", "expect": {"reply": {"result": {"plugin": "Atelier PDM", "version": "0.2.4"}}}}
+{"entry": "about", "expect": {"reply": {"result": {"plugin": "Atelier PDM", "version": "0.2.5"}}}}

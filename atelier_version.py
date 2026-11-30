@@ -5,5 +5,5 @@ The one place the version is set. To release a new version, change VERSION here 
 
 Read by: the main program (sign-in window and log), the header, the Help / manual text, build.bat and the GitHub build (which name the installer AtelierPDM-Setup-<VERSION>.exe).
 """
-VERSION = "3.2.5"
+VERSION = "3.2.6"
 
