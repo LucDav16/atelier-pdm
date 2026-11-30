@@ -21,9 +21,11 @@ const GRANT: &str = "atelier";
 const BRIDGE: &str = "_Atelier/plugin";
 const PANEL: &str = "atelier";
 // Polling is a busy-spin (the plugin world has no sleep). Fuel is charged
-// ~15 units per spin iteration, so keep the wait short: 12 rounds of ~150 ms
-// is about 2 s and roughly 30e9 of the 100e9 fuel a run may spend.
-const POLL_ROUNDS: u32 = 12;
+// ~15 units per spin iteration, so keep the wait short: 24 rounds of ~150 ms
+// is about 4 s and roughly 60e9 of the 100e9 fuel a run may spend. Atelier
+// answers about once a second, so 2 s was too tight - a normal poll cycle
+// could miss the deadline.
+const POLL_ROUNDS: u32 = 24;
 const POLL_SPIN: u64 = 165_000_000;
 
 // ---------- small helpers ----------
@@ -110,7 +112,7 @@ fn bridge(action: &str, body: Value) -> Result<Value, PluginError> {
         spin(POLL_SPIN);
     }
     Err(refused(format!(
-        "Atelier PDM didn't answer (waited about 2 s). Is Atelier PDM 3.2.1 or newer \
+        "Atelier PDM didn't answer (waited about 4 s). Is Atelier PDM 3.2.1 or newer \
          running with this working folder? Older Atelier builds don't answer the plugin."
     )))
 }
@@ -118,10 +120,15 @@ fn bridge(action: &str, body: Value) -> Result<Value, PluginError> {
 /// A files-interface refusal is almost always the folder grant: say what to do.
 fn approval_hint(e: PluginError) -> String {
     let e = err_msg(e);
-    if e.contains("grant") || e.contains("approv") || e.contains("folder") {
+    // The host's refusal reads like "permission denied: files.read:atelier" -
+    // none of the human words, so catch it by shape too.
+    let about_grant = e.contains("permission denied") || e.contains("files.")
+        || e.contains("grant") || e.contains("approv") || e.contains("folder");
+    if about_grant {
         format!(
-            "{e} - the Atelier PDM plugin needs its 'atelier' folder pointed at Atelier's working folder. \
-             Reinstall the plugin (Preferences > Plugins) and pick the working folder."
+            "{e} - the plugin's 'atelier' folder isn't approved yet, so it can't reach Atelier's \
+             working folder. In SolidCraft: Preferences > Plugins > Atelier PDM, set the \
+             'atelier' folder to Atelier's working folder (for example C:\\Design Files), then try again."
         )
     } else {
         e

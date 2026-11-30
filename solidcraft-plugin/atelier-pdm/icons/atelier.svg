@@ -1,14 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <!-- Atelier PDM logo: transparent grey wireframe cube around a solid blue centre cube -->
-  <g stroke="#8e9faf" stroke-width="3.6" stroke-linejoin="round" stroke-linecap="round" fill="none">
-    <path d="M32 5L59 19L59 45L32 59L5 45L5 19Z"/>
-    <path d="M32 5L32 32"/>
-    <path d="M5 45L32 32"/>
-    <path d="M59 45L32 32"/>
+  <title>Atelier PDM</title>
+  <!-- Atelier PDM: wireframe cube (tinted like the toolbar's own icons) around
+       the solid blue centre cube. Stroke 4.5 survives the 16 px ribbon size. -->
+  <g stroke="currentColor" stroke-width="4.5" stroke-linejoin="round" stroke-linecap="round" fill="none">
+    <path d="M32 6L58 19L58 45L32 58L6 45L6 19Z"/>
+    <path d="M32 6L32 32"/>
+    <path d="M6 45L32 32"/>
+    <path d="M58 45L32 32"/>
   </g>
-  <g stroke="#34465b" stroke-width="1.6" stroke-linejoin="round">
-    <path d="M32 19L45 25.5L32 32L19 25.5Z" fill="#b9ddf8"/>
-    <path d="M19 25.5L32 32L32 45L19 38.5Z" fill="#328bd3"/>
-    <path d="M45 25.5L45 38.5L32 45L32 32Z" fill="#236ead"/>
+  <g stroke-linejoin="round">
+    <path d="M32 18L46 25L32 32L18 25Z" fill="#b9ddf8" stroke="#b9ddf8"/>
+    <path d="M18 25L32 32L32 46L18 39Z" fill="#328bd3" stroke="#328bd3"/>
+    <path d="M46 25L46 39L32 46L32 32Z" fill="#236ead" stroke="#236ead"/>
   </g>
 </svg>

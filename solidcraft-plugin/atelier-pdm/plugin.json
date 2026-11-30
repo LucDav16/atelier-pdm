@@ -1,7 +1,7 @@
 {
   "id": "atelier-pdm",
   "name": "Atelier PDM",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Browse the Atelier PDM vault, open parts, check out and in, take the next part number and save to the vault - right inside SolidCraft.",
   "capabilities": ["commands@0.2", "ui@0.1", "user-storage@0.1", "design@0.1"],
   "runtime": {
@@ -10,7 +10,7 @@
     "entries": [
       {"name": "about", "effect": "read", "input_schema": { "x-solidcraft-icon": "icons/atelier.svg","type": "object", "properties": {}}},
       {"name": "browse", "effect": "edit", "input_schema": { "x-solidcraft-icon": "icons/atelier.svg","type": "object", "properties": {
-        "folder": {"type": "string", "title": "Vault folder", "default": "", "description": "Leave empty for the vault root. A vault folder like Projects/01_Name/Parts - not a Windows path."}
+        "folder": {"type": "string", "title": "Vault folder (leave empty)", "default": "", "description": "Leave empty for the vault root. A vault folder like Projects/01_Name/Parts - not a Windows path."}
       }}},
       {"name": "refresh", "effect": "edit", "input_schema": { "x-solidcraft-icon": "icons/atelier.svg","type": "object", "properties": {}}},
       {"name": "select", "effect": "read", "input_schema": { "x-solidcraft-icon": "icons/atelier.svg","type": "object", "properties": {}}},
