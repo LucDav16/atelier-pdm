@@ -1,4 +1,4 @@
-# Atelier PDM  ·  2.9.5 beta
+# Atelier PDM  ·  3.2.5 beta
 
 **A free product data management (PDM) system for small engineering teams.** One shared vault for your CAD files,
 with check-out / check-in, automatic part numbering, revisions and a release workflow, history and roll back,
@@ -9,8 +9,13 @@ Works with **SolidCraft**, **PhysCAD** and **CamCraft** · Windows 10/11 · Pyth
 
 > **Beta.** Test it on a copy of your work or a test vault first. Please report problems under **Issues**.
 
+> **⚠ The CAD plugins (SolidCraft and PhysCAD) are alpha.** They are not fully functioning yet: the basics
+> work — browsing the vault, opening parts, check-out / check-in, next part number — but expect rough edges,
+> missing pieces and the occasional error. The folder grant the plugin asks for at install must be Atelier's
+> working folder (e.g. `C:\Design Files`), and Atelier PDM must be running for the plugins to answer.
+
 ## Try it
-1. Download `AtelierPDM-Setup-2.9.5.exe` from **Releases** and run it (SmartScreen: *More info › Run anyway* -
+1. Download `AtelierPDM-Setup-3.2.5.exe` from **Releases** and run it (SmartScreen: *More info › Run anyway* -
    the installer isn't code-signed).
 2. In the setup wizard choose **This PC › Start a new vault** (e.g. `C:\Test Vault`).
 3. Read `docs/Atelier PDM - Installation and User Manual.pdf`, or press **F1** in the program.
@@ -39,7 +44,7 @@ The installer appears in `Output\`. Or on GitHub: **Actions › Build installer 
 | `atelier_help_text.py` | The in-app Help and the PDF manual's content |
 | `atelier.spec`, `installer.iss`, `build.bat`, `*.ico` | PyInstaller and Inno Setup build |
 | `server/` | The Atelier server (shared vault database for a team) and its Raspberry Pi install script |
-| `plugin/` | Starting point for a SolidCraft plugin (SolidCraft's plugin interface is still experimental) |
+| `solidcraft-plugin/`, `physcad-plugin/` | The CAD plugins (**alpha** - not fully functioning yet): the SolidCraft plugin (Rust/wasm, `atelier-pdm-src`) and the PhysCAD panel plugin |
 | `docs/` | Manual, Raspberry Pi and Windows server guides |
 
 ## Never commit
