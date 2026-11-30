@@ -2887,6 +2887,8 @@ class AtelierApp:
         self.startup_messages()
         self.root.after(60000, self.auto_refresh_locks)
         self.root.after(150, self.set_initial_sashes)
+        self.root.after(250, self._clamp_to_screen)   # different/smaller screen than last time
+        self.root.after(1200, self._clamp_to_screen)
 
     # ------------------------------------------------------------------ utils
     def S(self, n):
@@ -3142,6 +3144,21 @@ class AtelierApp:
             self.body.sashpos(1, max(self.S(760), total - self.S(440)))
         except tk.TclError:
             pass
+
+    def _clamp_to_screen(self):
+        """Opened on a smaller screen than the one the size was chosen for:
+        un-zoom and shrink the window to fit the current screen."""
+        try:
+            r = self.root
+            r.update_idletasks()
+            sw, sh = r.winfo_screenwidth(), r.winfo_screenheight()
+            w, h = r.winfo_width(), r.winfo_height()
+            if w > sw or h > sh:
+                nw, nh = min(w, max(640, sw - 40)), min(h, max(480, sh - 80))
+                r.state("normal")
+                r.geometry(f"{nw}x{nh}+{max(0, (sw - nw) // 2)}+{max(0, (sh - nh) // 3)}")
+        except Exception:                                       # noqa: BLE001
+            log_error("clamp to screen")
 
     def bind_shortcuts(self):
         r = self.root

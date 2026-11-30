@@ -203,7 +203,8 @@ def _wrap_style():
 # =============================================================================
 def _visual_order(bar):
     """The toolbar's widgets in left-to-right order: the ones packed left in pack order,
-    then the ones packed right in reverse pack order."""
+    then the ones packed right in reverse pack order. Returns (left, right) groups so the
+    flow layout can keep the right group pinned to the right edge."""
     left, right = [], []
     for w in bar.winfo_children():
         try:
@@ -211,36 +212,79 @@ def _visual_order(bar):
         except Exception:                                       # noqa: BLE001 - already gridded/placed
             continue
         (right if side == "right" else left).append(w)
-    return left + right[::-1]
+    return left, right[::-1]
 
 
-def _flow_layout(bar, order, padx, pady, gap):
+def _flow_layout(bar, groups, padx, pady, gap):
     """Places the toolbar's widgets left to right, wrapping onto a new row when the
-    window is too narrow. Nothing is ever crushed to a sliver or cut off."""
+    window is too narrow. The right-packed group stays pinned to the right edge of
+    its row. Nothing is ever crushed to a sliver or cut off."""
     W = bar.winfo_width() - padx * 2
-    if W < 80 or not order:
+    if W < 80 or not any(groups):
         return False
+    left, right = groups
+    order = left + right
     try:
-        # skip when nothing that matters changed (the height we set fires <Configure> again)
-        sig = (W, sum(w.winfo_reqwidth() + gap for w in order))
+        # relayout when the width OR any widget's size changes (button text changes,
+        # DPI/screen changes), not just when the width changes
+        sig = (W, tuple((w.winfo_reqwidth(), w.winfo_reqheight()) for w in order))
         if getattr(bar, "_flow_sig", None) == sig:
             return True
         bar._flow_sig = sig
         maxh = max(w.winfo_reqheight() for w in order)
+        # flow the left group into rows of widgets
+        rows = []                                               # [(y, rowh, [widgets], used_width)]
         x = y = 0
         rowh = 0
-        for w in order:
+        cur = []
+        for w in left:
             ww, wh = w.winfo_reqwidth(), w.winfo_reqheight()
             if x and x + ww > W:
+                rows.append((y, rowh, cur, x))
                 x = 0
                 y += rowh + gap
                 rowh = 0
-            sep = w.winfo_class() == "TSeparator"
-            w.place(in_=bar, x=x + padx, y=y + pady,
-                    height=maxh if sep else wh, anchor="nw")
+                cur = []
+            cur.append(w)
             x += ww + gap
             rowh = max(rowh, wh)
-        bar.configure(height=y + rowh + pady * 2)
+        if cur or not rows:
+            rows.append((y, rowh, cur, x))
+        # the right group rides on the first row if it fits, else on the last row
+        rw = sum(w.winfo_reqwidth() + gap for w in right)
+        right_row = 0
+        if right and rows[0][3] + rw > W:
+            right_row = len(rows) - 1
+        # place: left group row by row; right group right-aligned on its row
+        for ri, (ry, rh, widgets, _used) in enumerate(rows):
+            x = 0
+            for w in widgets:
+                ww, wh = w.winfo_reqwidth(), w.winfo_reqheight()
+                sep = w.winfo_class() == "TSeparator"
+                w.place(in_=bar, x=x + padx, y=ry + pady,
+                        height=maxh if sep else wh, anchor="nw")
+                x += ww + gap
+            if right and ri == right_row:
+                rx = W
+                for w in right:
+                    ww, wh = w.winfo_reqwidth(), w.winfo_reqheight()
+                    rx -= ww
+                    sep = w.winfo_class() == "TSeparator"
+                    w.place(in_=bar, x=rx + padx, y=ry + pady,
+                            height=maxh if sep else wh, anchor="nw")
+                    rx -= gap
+                # grow the row height if the right group is taller
+                rows[ri] = (ry, max(rh, maxh), widgets, _used)
+        if right and right_row >= len(rows):
+            ry = rows[-1][0] + rows[-1][1] + gap
+            rx = W
+            for w in right:
+                ww, wh = w.winfo_reqwidth(), w.winfo_reqheight()
+                rx -= ww
+                w.place(in_=bar, x=rx + padx, y=ry + pady, height=wh, anchor="nw")
+                rx -= gap
+            rows.append((ry, maxh, [], W))
+        bar.configure(height=rows[-1][0] + rows[-1][1] + pady * 2)
         return True
     except Exception:                                           # noqa: BLE001
         log_error("toolbar flow")
@@ -253,10 +297,10 @@ def flow_toolbar(app):
     if bar is None or getattr(bar, "_atl_flow", False):
         return
     try:
-        order = _visual_order(bar)
-        if len(order) < 3:
+        left, right = _visual_order(bar)
+        if len(left) + len(right) < 3:
             return
-        bar._atl_flow = order
+        bar._atl_flow = (left, right)
         import re as _re
         pad = [int(v) for v in _re.findall(r"-?\d+", str(bar.cget("padding")))] or [0, 0]
         padx = pad[0] if pad else 0
@@ -267,6 +311,8 @@ def flow_toolbar(app):
             if not bar.winfo_exists():
                 return
             job["id"] = None
+            # groups are captured once at install, before any place(): after that
+            # pack_info() no longer reports the widgets
             _flow_layout(bar, bar._atl_flow, padx, pady, gap)
 
         job = {"id": None}
