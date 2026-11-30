@@ -659,9 +659,11 @@ def read_sc_info(src_sc):
     occs = {}
     for o in doc.get("occurrences") or []:
         occs[o.get("component")] = occs.get(o.get("component"), 0) + 1
+    links = doc.get("links") or {}
     return {"components": [{"id": c.get("id"), "name": c.get("name") or f"Component {c.get('id')}",
                             "occurrences": occs.get(c.get("id"), 0),
-                            "drawings": dr_count.get(c.get("id"), 0)} for c in comps],
+                            "drawings": dr_count.get(c.get("id"), 0),
+                            "linked": str(c.get("id")) in links} for c in comps],
             "drawings": len(zdrawings)}
 
 
@@ -674,6 +676,10 @@ def split_assembly(src_sc, parts, out_dir, cli=None, progress=None):
     doc, zdrawings = _sc_read(src_sc)
     comps = doc.get("components") or []
     occ_comp = {o["id"]: o.get("component") for o in doc.get("occurrences") or []}
+    # SolidCraft 0.53+ linked assemblies: doc["links"] maps component id (string) to
+    # {"path": relative path to the linked .sc, "file_sha256": ...}. Such a component's
+    # history lives in that file, so splitting it means copying the file, not extracting.
+    links = {int(k): v for k, v in (doc.get("links") or {}).items() if str(k).isdigit()}
 
     def comp_id(ref):
         if isinstance(ref, int):
@@ -709,11 +715,25 @@ def split_assembly(src_sc, parts, out_dir, cli=None, progress=None):
         target = os.path.join(out_dir, part["filename"] + ".sc")
         if os.path.isfile(target):
             os.remove(target)
-        # 1. parametric extract, from a fresh copy of the assembly each time
-        _cli_run(cli, {"about": {}, "commands": [
-            {"command": "component.extract", "params": {"component": cname, "path": target}}]},
-            asm, save_to=os.path.join(out_dir, "_assembly_linked.sc"))
-        mode, err = "parametric", ""
+        # 0. a linked component's real part file already exists - copy it (keeps the
+        # parametric history, which component.extract cannot do for a link)
+        linked_path = None
+        if cid is not None and cid in links:
+            cand = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(src_sc)),
+                                                 (links[cid] or {}).get("path") or ""))
+            if os.path.isfile(cand):
+                linked_path = cand
+        keep_all_drawings = False
+        if linked_path:
+            shutil.copyfile(linked_path, target)
+            keep_all_drawings = True
+            mode, err = f"linked part file (copied from {os.path.basename(linked_path)})", ""
+        else:
+            # 1. parametric extract, from a fresh copy of the assembly each time
+            _cli_run(cli, {"about": {}, "commands": [
+                {"command": "component.extract", "params": {"component": cname, "path": target}}]},
+                asm, save_to=os.path.join(out_dir, "_assembly_linked.sc"))
+            mode, err = "parametric", ""
         if not os.path.isfile(target):
             # 2. fallback: bodies -> STEP -> .sc (no feature history)
             bodies = [b for f_ in doc.get("features", []) if f_.get("component") == cid
@@ -722,7 +742,11 @@ def split_assembly(src_sc, parts, out_dir, cli=None, progress=None):
             _cli_run(cli, {"about": {}, "commands": [
                 {"command": "file.export_step", "params": {"bodies": bodies, "path": step}}]}, asm)
             if not os.path.isfile(step):
-                out.append({**part, "ok": False, "error": "extract failed and no bodies found"})
+                why = "extract failed and no bodies found"
+                if cid is not None and cid in links:
+                    why = (f"linked part file not found: "
+                           f"{(links[cid] or {}).get('path') or '?'} (next to the assembly)")
+                out.append({**part, "ok": False, "error": why})
                 continue
             import subprocess
             p2 = subprocess.run([cli, "bench-open", step, "--save", target], capture_output=True, text=True)
@@ -731,16 +755,28 @@ def split_assembly(src_sc, parts, out_dir, cli=None, progress=None):
                 continue
             mode = "bodies (no feature history)"
         # 3. fix the document: clean name + only the component's own drawings, with stale views fixed
-        doc2, _ = _sc_read(target)
+        # (a copied linked part keeps ALL of its own drawings - they belong to the part)
+        doc2, tdrawings = _sc_read(target)
         doc2["name"] = part["filename"]
         keep_drawings = {}
-        for n, s in dr_comp.items():
-            if cid in s:
-                d = json.loads(zdrawings[n])
+        if keep_all_drawings:
+            for n, b in tdrawings.items():
+                try:
+                    d = json.loads(b)
+                except ValueError:
+                    continue
                 for v in d.get("views") or []:
                     if (v.get("kind") or {}).get("base"):
                         (v.get("settings") or {}).pop("occurrences", None)
                 keep_drawings[n] = json.dumps(d, indent=2).encode()
+        else:
+            for n, s in dr_comp.items():
+                if cid in s:
+                    d = json.loads(zdrawings[n])
+                    for v in d.get("views") or []:
+                        if (v.get("kind") or {}).get("base"):
+                            (v.get("settings") or {}).pop("occurrences", None)
+                    keep_drawings[n] = json.dumps(d, indent=2).encode()
         _sc_write(target, doc2, keep_drawings)
         # 4. properties into the document and every drawing (these show in SolidCraft)
         if progress:
@@ -774,7 +810,7 @@ def split_assembly(src_sc, parts, out_dir, cli=None, progress=None):
         except OSError:
             pass
     for f_ in os.listdir(out_dir):
-        if f_.startswith("_fb_") and f_.endswith(".step"):
+        if (f_.startswith("_fb_") and f_.endswith(".step")) or f_.endswith(".plain.sc"):
             try:
                 os.remove(os.path.join(out_dir, f_))
             except OSError:
