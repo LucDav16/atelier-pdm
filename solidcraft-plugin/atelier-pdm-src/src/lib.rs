@@ -21,8 +21,10 @@ const GRANT: &str = "atelier";
 const BRIDGE: &str = "_Atelier/plugin";
 const PANEL: &str = "atelier";
 // Polling is a busy-spin (the plugin world has no sleep). Fuel is charged
-// ~15 units per spin iteration, so keep the wait short: 12 rounds of ~150 ms
-// is about 2 s and roughly 30e9 of the 100e9 fuel a run may spend.
+// ~15 units per spin iteration and the app's fuel ceiling is 1e11, so a run
+// must stay well under it: 12 rounds of 100M iters is ~1.2 s and roughly
+// 18e9 fuel. Prefetch requests skip the spin entirely (bridge_poll with
+// poll = false), so one entry run spends at most one poll.
 //
 // Why the bridge is asynchronous: SolidCraft stages a plugin's file writes
 // and publishes them only when the run succeeds, so Atelier (outside the
@@ -31,7 +33,7 @@ const PANEL: &str = "atelier";
 // mid-run, and otherwise returns "queued": the run succeeds, the request is
 // published, Atelier answers it, and the NEXT run drains the response.
 const POLL_ROUNDS: u32 = 12;
-const POLL_SPIN: u64 = 165_000_000;
+const POLL_SPIN: u64 = 100_000_000;
 
 // ---------- small helpers ----------
 
@@ -160,6 +162,12 @@ fn queued_reply(out: &Value) -> Result<String, PluginError> {
 /// within the short poll, the request is remembered as pending and a "queued"
 /// marker is returned; the next run drains the answer (see drain_pending).
 fn bridge(action: &str, body: Value) -> Result<Value, PluginError> {
+    bridge_poll(action, body, true)
+}
+
+/// `poll == false` queues the request without the fuel-hungry spin: used for
+/// prefetching child listings, where "queued" is all we want anyway.
+fn bridge_poll(action: &str, body: Value, poll: bool) -> Result<Value, PluginError> {
     // Pick up answers to requests earlier runs queued. Only called from
     // edit-effect entries: read entries may not use user-storage at all.
     drain_pending();
@@ -187,7 +195,8 @@ fn bridge(action: &str, body: Value) -> Result<Value, PluginError> {
     // Poll for the answer. Each round burns a little guest time between host
     // calls, so the wait stays inside the run's fuel and deadline.
     let mut last_read_err = String::new();
-    for _round in 0..POLL_ROUNDS {
+    let rounds = if poll { POLL_ROUNDS } else { 0 };
+    for _round in 0..rounds {
         if control::cancelled() {
             return Err(PluginError::Cancelled);
         }
@@ -401,7 +410,8 @@ fn browse_to(folder: &str) -> Result<Value, PluginError> {
             continue;
         }
         let child = if got.is_empty() { name.to_string() } else { format!("{got}/{name}") };
-        let _ = bridge("list", json!({ "folder": child }));
+        // Queue only, no spin: the answer is drained on a later run anyway.
+        let _ = bridge_poll("list", json!({ "folder": child }), false);
     }
     Ok(out)
 }
