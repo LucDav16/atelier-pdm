@@ -300,6 +300,7 @@ def main(argv=None):
     ap.add_argument("--launch", action="store_true", help="with --panel: also start the CAD program")
     ap.add_argument("--float", action="store_true", help="with --panel: floating window")
     ap.add_argument("--port", type=int, help="with --panel solidcraft: fixed control port")
+    ap.add_argument("--background", action="store_true", help="start hidden in the background (system tray)")
     args = ap.parse_args(argv)
     mode = args.panel or ("cam" if args.cam else None)
     set_identity(mode)
@@ -323,7 +324,7 @@ def main(argv=None):
         atelier_cam_ui.main()
         return
     if not args.panel:
-        engine.main()
+        engine.main(background=args.background)
         return
 
     import atelier_panel as panel

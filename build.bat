@@ -24,7 +24,7 @@ if not exist "%WORK%\venv\Scripts\python.exe" (
   %PY% -m venv "%WORK%\venv" || goto :fail
 )
 "%WORK%\venv\Scripts\python.exe" -m pip install --upgrade pip >nul
-"%WORK%\venv\Scripts\python.exe" -m pip install --upgrade pyinstaller cryptography pypdf || goto :fail
+"%WORK%\venv\Scripts\python.exe" -m pip install --upgrade pyinstaller cryptography pypdf pystray pillow || goto :fail
 
 echo.
 echo Building the program...

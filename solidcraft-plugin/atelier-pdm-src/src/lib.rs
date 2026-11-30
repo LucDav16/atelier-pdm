@@ -218,7 +218,7 @@ fn bridge(action: &str, body: Value) -> Result<Value, PluginError> {
     remember_pending(&id, action, &key);
     Ok(json!({
         "ok": true, "queued": true, "id": id,
-        "message": "Queued - Atelier PDM answers within about a second; press Refresh (or the button again) to see the result.",
+        "message": "Queued - Atelier PDM answers within about a second; press Refresh. If nothing arrives, start Atelier (it may be hidden in the system tray).",
     }))
 }
 

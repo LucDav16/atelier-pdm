@@ -2889,6 +2889,60 @@ class AtelierApp:
         self.root.after(150, self.set_initial_sashes)
         self.root.after(250, self._clamp_to_screen)   # different/smaller screen than last time
         self.root.after(1200, self._clamp_to_screen)
+        self._tray_icon = None
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close_window)
+        if self.settings.get("background_mode", True) or _START_BACKGROUND:
+            self.root.after(600, self._ensure_tray)
+
+    def _background_mode(self):
+        try:
+            return bool(self.settings.get("background_mode", True))
+        except Exception:                                           # noqa: BLE001
+            return True
+
+    def _ensure_tray(self):
+        """Show the tray icon when background mode is on."""
+        if self._tray_icon is not None or not self._background_mode():
+            return
+        import atelier_tray
+        self._tray_icon = atelier_tray.install(self.root, self.show_window, self._really_quit)
+
+    def _on_close_window(self):
+        """The window's X: hide to the background (tray) instead of quitting."""
+        if self._background_mode():
+            self._ensure_tray()
+            self.root.withdraw()
+        else:
+            self._really_quit()
+
+    def show_window(self):
+        """Bring the window back (tray, Start menu, the plugin's Atelier button,
+        or a second launch)."""
+        r = self.root
+        try:
+            r.deiconify()
+        except tk.TclError:
+            return
+        try:
+            r.state("normal")
+        except tk.TclError:
+            pass
+        r.lift()
+        try:
+            r.attributes("-topmost", True)
+            r.after(200, lambda: r.attributes("-topmost", False))
+        except tk.TclError:
+            pass
+        r.focus_force()
+
+    def _really_quit(self):
+        import atelier_tray
+        atelier_tray.stop(self._tray_icon)
+        self._tray_icon = None
+        try:
+            self.root.destroy()
+        except tk.TclError:
+            pass
 
     # ------------------------------------------------------------------ utils
     def S(self, n):
@@ -4831,6 +4885,50 @@ class AtelierApp:
                                "about 20 seconds).",
                   style="CardMuted.TLabel", wraplength=S(840), justify="left").pack(anchor="w", pady=(S(2), 0))
 
+        def startup_bat():
+            return os.path.join(os.environ.get("APPDATA", ""), "Microsoft", "Windows",
+                                "Start Menu", "Programs", "Startup", "Atelier PDM.bat")
+
+        def write_startup_bat(on):
+            try:
+                p = startup_bat()
+                if on:
+                    exe = sys.executable if getattr(sys, "frozen", False) else os.path.abspath(sys.argv[0])
+                    with open(p, "w", encoding="utf-8") as f:
+                        f.write(f'@echo off\r\nstart "" "{exe}" --background\r\n')
+                elif os.path.exists(p):
+                    os.remove(p)
+                return "ok", "Windows startup " + ("on." if on else "off.")
+            except OSError as e:
+                return "error", f"Could not change the Windows startup entry: {e}"
+
+        bg_var = tk.BooleanVar(value=bool(load_settings().get("background_mode", True)))
+
+        def toggle_background():
+            fresh = load_settings()
+            fresh["background_mode"] = bool(bg_var.get())
+            save_settings(fresh)
+        ttk.Checkbutton(cad_pg, text="Keep Atelier running in the background (system tray) when its window "
+                        "closes - the plugins keep working",
+                        variable=bg_var, command=toggle_background,
+                        style="Dialog.TCheckbutton").pack(anchor="w", pady=(S(14), 0))
+        ttk.Label(cad_pg, text="On (the default): closing the window hides it to a tray icon instead of quitting; "
+                               "open it again from the tray, the Start menu (a second start shows the window), or "
+                               "the plugin's Atelier button. The SolidCraft and PhysCAD plugins need Atelier running.",
+                  style="CardMuted.TLabel", wraplength=S(840), justify="left").pack(anchor="w", pady=(S(2), 0))
+
+        sw_var = tk.BooleanVar(value=os.path.exists(startup_bat()))
+
+        def toggle_startup():
+            run(write_startup_bat(sw_var.get()),
+                lambda: sw_var.set(os.path.exists(startup_bat())))
+        ttk.Checkbutton(cad_pg, text="Start Atelier in the background when Windows starts",
+                        variable=sw_var, command=toggle_startup,
+                        style="Dialog.TCheckbutton").pack(anchor="w", pady=(S(4), 0))
+        ttk.Label(cad_pg, text="Puts a small startup entry in your personal Startup folder, so the vault is always "
+                               "ready for the CAD plugins.",
+                  style="CardMuted.TLabel", wraplength=S(840), justify="left").pack(anchor="w", pady=(S(2), 0))
+
         # ---- Local files
         lp = page("  Local files  ")
         cl_var = tk.BooleanVar(value=bool(self.settings.get("clear_local_on_check_in")))
@@ -4934,6 +5032,7 @@ class AtelierApp:
 # Entry point
 # =============================================================================
 _instance_socket = None
+_START_BACKGROUND = False
 
 
 def enable_dpi_awareness():
@@ -4948,17 +5047,25 @@ def enable_dpi_awareness():
             pass
 
 
-def main():
-    global _instance_socket
+def main(background=False):
+    global _instance_socket, _START_BACKGROUND
+    _START_BACKGROUND = bool(background)
     import atelier_cam
     atelier_cam.install(sys.modules[__name__])        # no-op when the launcher has already done this
     try:
         _instance_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         _instance_socket.bind(("127.0.0.1", SINGLE_INSTANCE_PORT))
     except OSError:
-        r = tk.Tk()
-        r.withdraw()
-        messagebox.showerror("Already running", f"{APP_NAME} is already running on this PC.")
+        # Already running: it may just be hidden in the background - tell it to
+        # show its window instead of complaining.
+        try:
+            s = socket.create_connection(("127.0.0.1", SINGLE_INSTANCE_PORT), timeout=1.5)
+            s.sendall(b"SHOW")
+            s.close()
+        except OSError:
+            r = tk.Tk()
+            r.withdraw()
+            messagebox.showerror("Already running", f"{APP_NAME} is already running on this PC.")
         sys.exit(0)
 
     enable_dpi_awareness()
@@ -4976,9 +5083,44 @@ def main():
     style_ttk(root, style, ctx.t, ctx.S)
     if not sign_in(ctx):
         sys.exit(0)
-    root.deiconify()
-    AtelierApp(root)
+    app = AtelierApp(root)
+    _start_show_listener(root, app)                    # a second launch shows the window
+    if background and app.settings.get("background_mode", True):
+        root.withdraw()                                # straight to the background (tray)
+    else:
+        root.deiconify()
     root.mainloop()
+
+
+def _start_show_listener(root, app):
+    """Listen on the single-instance socket: a second launch says SHOW."""
+    def worker():
+        sock = _instance_socket
+        if sock is None:
+            return
+        try:
+            sock.listen(8)
+        except OSError:
+            return
+        while True:
+            try:
+                conn, _addr = sock.accept()
+            except OSError:
+                return
+            try:
+                conn.recv(64)
+            except OSError:
+                pass
+            finally:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+            try:
+                root.after(0, app.show_window)
+            except RuntimeError:                       # the Tk loop is gone
+                return
+    threading.Thread(target=worker, daemon=True, name="atelier-show").start()
 
 
 # =============================================================================
