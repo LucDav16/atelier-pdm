@@ -48,13 +48,13 @@ jobs:
       - name: Build the program (PyInstaller onedir)
         run: python -m PyInstaller --noconfirm --clean --distpath dist --workpath build atelier.spec
 
-      - name: Zip the build
+      - name: Zip the build (python, not zip - Git Bash on Windows has no zip)
         shell: bash
         run: |
           cd "dist/Atelier PDM"
-          zip -qr "../${{ matrix.artifact }}" .
-          cd ..
-          mv "${{ matrix.artifact }}" ..
+          python -c "import shutil, os; shutil.make_archive(os.path.join('..', '..', os.environ['ARTIFACT']), 'zip', root_dir='.')"
+        env:
+          ARTIFACT: ${{ matrix.artifact }}
 
       - name: Publish/refresh the alpha-untested prerelease
         env:
