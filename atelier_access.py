@@ -45,7 +45,7 @@ OLD_FOLDERS = ("solidcraft_work", "atelier_work")
 
 def log_error(where):
     try:
-        base = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "Atelier PDM")
+        base = __import__("atelier_platform").config_dir()
         os.makedirs(base, exist_ok=True)
         with open(os.path.join(base, "atelier_error.log"), "a", encoding="utf-8") as f:
             f.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} · {where} ({VERSION}) =====\n"

@@ -579,15 +579,14 @@ def project_history_dialog(app, proj_rel):
 # revision, project) are written into the file so SolidCraft shows them.
 
 def _find_cli():
-    import shutil
-    cands = [os.environ.get("SOLIDCRAFT_CLI"),
-             r"C:\Program Files\SolidCraft\solidcraft-cli.exe",
-             os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "PhysCAD",
-                          "solidcraft-cli.exe")]
-    for c in cands:
-        if c and os.path.isfile(c):
-            return c
-    return shutil.which("solidcraft-cli")
+    # Any OS: SOLIDCRAFT_CLI, the Windows install dirs, PATH, macOS .app, Unix bin dirs.
+    import atelier_platform as PLAT
+    return PLAT.find_cli(
+        "SOLIDCRAFT_CLI",
+        win_paths=[r"C:\Program Files\SolidCraft\solidcraft-cli.exe",
+                   os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "PhysCAD",
+                                "solidcraft-cli.exe")],
+        names=["solidcraft-cli", "solidcraft-cli.exe"])
 
 
 def _sc_read(path):

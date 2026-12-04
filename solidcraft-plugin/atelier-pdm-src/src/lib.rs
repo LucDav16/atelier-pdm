@@ -543,6 +543,19 @@ impl EntryGuest for Plugin {
                 let _ = user_storage::set("panel_shown", &json!(if now { "1" } else { "0" }).to_string());
                 Ok(json!({ "visible": now }).to_string())
             }
+            "watch" => {
+                // runtime.listeners entry (design.changed / design.links_changed),
+                // read effect: no files, no user-storage here - just nudge the panel
+                // so the person knows the design moved under the listing.
+                let rev = params.pointer("/design/revision").and_then(|v| v.as_str()).unwrap_or("");
+                let msg = if rev.is_empty() {
+                    "Design changed - press Refresh to re-list the vault.".to_string()
+                } else {
+                    format!("Design changed (rev {rev}) - press Refresh to re-list the vault.")
+                };
+                show_status(&msg)?;
+                Ok(json!({ "watching": true, "revision": rev }).to_string())
+            }
             other => Err(invalid("entry", format!("Unknown entry '{other}'."))),
         }
     }

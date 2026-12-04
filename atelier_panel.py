@@ -1070,7 +1070,7 @@ def _panel_dialog_show(self):
 def _log_error(where):
     """Writes the traceback of what just failed to %LOCALAPPDATA%\\Atelier PDM\\atelier_error.log."""
     try:
-        base = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "Atelier PDM")
+        base = __import__("atelier_platform").config_dir()
         os.makedirs(base, exist_ok=True)
         with open(os.path.join(base, "atelier_error.log"), "a", encoding="utf-8") as f:
             f.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} · {where} ({VERSION}) =====\n"

@@ -1,0 +1,1 @@
+{"entry": "watch", "params": {"design": {"document_id": "d1", "revision": "0001"}}, "expect": {"reply": {"result": {"watching": true, "revision": "0001"}}}}

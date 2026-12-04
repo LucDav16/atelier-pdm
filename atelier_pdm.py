@@ -4886,21 +4886,12 @@ class AtelierApp:
                   style="CardMuted.TLabel", wraplength=S(840), justify="left").pack(anchor="w", pady=(S(2), 0))
 
         def startup_bat():
-            return os.path.join(os.environ.get("APPDATA", ""), "Microsoft", "Windows",
-                                "Start Menu", "Programs", "Startup", "Atelier PDM.bat")
+            import atelier_platform as PLAT
+            return PLAT.autostart_path()
 
         def write_startup_bat(on):
-            try:
-                p = startup_bat()
-                if on:
-                    exe = sys.executable if getattr(sys, "frozen", False) else os.path.abspath(sys.argv[0])
-                    with open(p, "w", encoding="utf-8") as f:
-                        f.write(f'@echo off\r\nstart "" "{exe}" --background\r\n')
-                elif os.path.exists(p):
-                    os.remove(p)
-                return "ok", "Windows startup " + ("on." if on else "off.")
-            except OSError as e:
-                return "error", f"Could not change the Windows startup entry: {e}"
+            import atelier_platform as PLAT
+            return PLAT.write_autostart(on)
 
         bg_var = tk.BooleanVar(value=bool(load_settings().get("background_mode", True)))
 
