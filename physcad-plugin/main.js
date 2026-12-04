@@ -576,3 +576,49 @@ physcad.commands.register({
   },
 });
 
+/* Command: split the open PhysCAD assembly into numbered part files.
+ * The open document is staged as JSON into Atelier's working folder and
+ * Atelier (which owns the vault, numbering and registration) does the
+ * split - so the parts land in the vault exactly as if the desktop app
+ * had split them. Works on .physcad assemblies (plain JSON documents). */
+physcad.commands.register({
+  id: "atelier_splitAssembly",
+  title: "Atelier PDM: Split assembly into parts",
+  description: "Split the open assembly into numbered part files in the vault folder the panel is browsing. Atelier splits it and registers the parts.",
+  params: {
+    type: "object",
+    properties: {
+      vaultPath: { type: "string" },
+      folder: { type: "string" },
+    },
+    required: ["vaultPath"],
+    additionalProperties: false,
+  },
+  async run(args) {
+    var root = trimSlash((args && args.vaultPath) || (await physcad.storage.get("vaultPath")) || "");
+    if (!root) throw new Error("Link the panel to your Atelier PDM vault first.");
+    await statusOf(root);                       // fails early if the link is stale
+    var folder = trimSlash((args && args.folder) || (await physcad.storage.get("vaultFolder")) || "");
+    var rel = folder.toLowerCase().indexOf(root.toLowerCase()) === 0
+      ? folder.slice(root.length).replace(/^[\\/]+/, "") : folder;
+    if (!rel) throw new Error("Browse into a project's Parts folder first, then split.");
+    var json = await documentJson();
+    if (!json) throw new Error("PhysCAD couldn't read the open document as JSON - save it first.");
+    var st = await statusOf(root);
+    var sandbox = trimSlash(st.sandbox || "");
+    if (!sandbox) throw new Error("Atelier's working folder isn't known - open Atelier PDM once, then try again.");
+    var sep = sandbox.indexOf("\\") >= 0 ? "\\" : "/";
+    var stage = sandbox + sep + "_split_src.physcad";
+    await fileCall("write", stage, json);       // PhysCAD publishes writes at once, so Atelier sees it
+    var out = await askAtelier(root, { action: "split", file: stage, folder: rel, app: "physcad" });
+    var files = (out && out.files) || [];
+    var names = files.map(function (f) { return f.file; });
+    try { await fileCall("write", stage + ".done", "1"); } catch (e) { /* best effort */ }
+    return {
+      files: files,
+      message: (out && out.message) || ("Split into " + names.length + " part(s)."),
+      folder: rel,
+    };
+  },
+});
+

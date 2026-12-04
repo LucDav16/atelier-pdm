@@ -864,6 +864,98 @@ def handle_request(req):
         return {"ok": True, "number": pn, "reserved": 1 if req.get("reserve") else 0,
                 "prefix": ctx["prefix"], "kind": ctx["kind"],
                 "message": ("Reserved " if req.get("reserve") else "Next part number: ") + str(pn)}
+    if action == "split":
+        # Both plugins' "Split assembly": split the given assembly file into numbered
+        # parts in a vault Parts folder, and register the parts in the vault.
+        # .sc -> SolidCraft pipeline (solidcraft-cli); .physcad -> plain-JSON split.
+        src = target
+        folder = req.get("folder") or ""
+        if not src or not os.path.isfile(src):
+            return {"ok": False, "message": "No assembly file given (save/open the assembly first)."}
+        low = str(src).lower()
+        if not low.endswith((".sc", ".physcad")):
+            return {"ok": False, "message": "Split works on .sc or .physcad assemblies, not this file."}
+        # the plugins work in the working folder (sandbox); accept absolute or sandbox-relative
+        if not os.path.isabs(src):
+            src = os.path.join(E.LOCAL_WORKSPACE, src)
+        try:
+            norm = os.path.normpath(folder)
+            if os.path.isabs(norm):
+                v = os.path.normpath(E.VAULT_DIR)
+                rel = os.path.relpath(norm, v) if norm.lower().startswith(v.lower()) else ""
+            else:
+                rel = norm
+        except Exception:                                       # noqa: BLE001
+            rel = folder
+        rel = rel.replace("\\", "/").strip("/")
+        if not rel or rel == ".":
+            return {"ok": False, "message": "Give a vault Parts folder to split into (the folder the panel is browsing)."}
+        numbering = None
+        try:
+            numbering = E.numbering_for_target(rel, os.path.splitext(src)[1])
+        except Exception:                                       # noqa: BLE001
+            numbering = None
+        if not numbering:
+            return {"ok": False, "message": "That folder has no part-number series - use a project's Parts folder."}
+        try:
+            import shutil
+            import time as _time
+            from atelier_v210 import read_sc_info, split_assembly, split_physcad_assembly, _find_cli
+            if low.endswith(".physcad"):
+                with open(src, encoding="utf-8") as f:
+                    import json as _json
+                    pdoc = _json.load(f)
+                pcomps = pdoc.get("components") or []
+                proot = next((c for c in pcomps if c.get("parent") in (None, "") or c.get("id") == "root"),
+                             pcomps[0] if pcomps else None)
+                kids = [c for c in pcomps if proot and c.get("parent") == proot.get("id") and c.get("id") != proot.get("id")]
+                if not kids:
+                    return {"ok": False, "message": "That document has no components to split."}
+                comps = [{"id": c.get("id"), "name": c.get("name") or "Component"} for c in kids]
+            else:
+                info = read_sc_info(src)
+                comps = info["components"]
+                if not comps:
+                    return {"ok": False, "message": "That assembly has no components to split."}
+            stamp = _time.strftime("%Y%m%d_%H%M%S")
+            work = os.path.join(E.LOCAL_WORKSPACE, "_Split " + stamp)
+            os.makedirs(work, exist_ok=True)
+            parts = []
+            for c in comps:
+                try:
+                    pn = E.reserve_number(*numbering)
+                except ValueError as e:
+                    shutil.rmtree(work, ignore_errors=True)
+                    return {"ok": False, "message": f"Numbering failed: {e}"}
+                m = re.match(r"(\d{2,3})_", str(pn))
+                parts.append({"component": c["id"], "filename": f"{pn} {c['name']}"[:80],
+                              "description": c["name"], "revision": "A-01",
+                              "project": m.group(1) if m else "", "folder": rel, "pn": pn})
+            if low.endswith(".physcad"):
+                res = split_physcad_assembly(src, parts, work)
+            else:
+                cli = _find_cli()
+                if not cli:
+                    shutil.rmtree(work, ignore_errors=True)
+                    return {"ok": False, "message": "solidcraft-cli not found on this PC (set SOLIDCRAFT_CLI)."}
+                res = split_assembly(src, parts, work, cli=cli)
+            files = []
+            for r in res:
+                entry = {"file": r.get("filename", "") + (".physcad" if low.endswith(".physcad") else ".sc"),
+                         "ok": bool(r.get("ok")), "mode": r.get("mode", ""), "error": r.get("error", "")}
+                if r.get("ok"):
+                    lvl, msg = E.add_files_to_vault([os.path.join(work, entry["file"])], rel,
+                                                    comment=f"Split from assembly '{os.path.basename(src)}'")[0]
+                    entry["ok"] = lvl == "ok"
+                    entry["vault"] = msg
+                files.append(entry)
+            shutil.rmtree(work, ignore_errors=True)
+            nok = sum(1 for f in files if f["ok"])
+            return {"ok": nok > 0, "files": files, "folder": rel,
+                    "message": f"Split into {nok} of {len(files)} part(s) in '{rel}'."}
+        except Exception as e:                                  # noqa: BLE001
+            log_error("plugin split")
+            return {"ok": False, "message": f"Split failed: {e}"}
     if action == "save_to_vault":
         src = target
         folder = req.get("folder") or setting("plugin_default_folder", "")
@@ -1110,7 +1202,7 @@ def bridge_once():
             continue
         rid = os.path.splitext(n)[0]
         try:
-            with open(claim, encoding="utf-8") as f:
+            with open(claim, encoding="utf-8-sig") as f:      # some hosts stage writes with a BOM
                 req = json.load(f)
             rid = str(req.get("id") or rid)
             out = handle_request(req)

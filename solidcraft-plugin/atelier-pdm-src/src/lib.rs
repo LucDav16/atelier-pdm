@@ -543,6 +543,37 @@ impl EntryGuest for Plugin {
                 let _ = user_storage::set("panel_shown", &json!(if now { "1" } else { "0" }).to_string());
                 Ok(json!({ "visible": now }).to_string())
             }
+            "split-assembly" => {
+                // Save the open design, find its file, and let Atelier split it
+                // into numbered parts in the browsed vault folder (the bridge
+                // does the work, so the panel stays thin; queued until answered).
+                let folder = param_str(&params, "folder").unwrap_or_default();
+                // An explicit "file" param overrides the open design's path (used by tests).
+                let path = match param_str(&params, "file") {
+                    Some(p) if !p.is_empty() => p,
+                    _ => {
+                        commands::run("file.save", "{}")
+                            .map_err(|e| refused(command_reason("file.save", e)))?;
+                        let info_raw = commands::run("doc.info", "{}")
+                            .map_err(|e| refused(command_reason("doc.info", e)))?;
+                        let info: Value = serde_json::from_str(&info_raw).unwrap_or(json!({}));
+                        info.get("path").and_then(|v| v.as_str()).unwrap_or("").to_string()
+                    }
+                };
+                if path.is_empty() {
+                    return Err(refused(
+                        "The design has no file yet - use File > Save As once, then Split."));
+                }
+                let resp = bridge("split", json!({ "file": path, "folder": folder }))?;
+                if is_queued(&resp) {
+                    return queued_reply(&resp);
+                }
+                let msg = resp.get("message").and_then(|v| v.as_str())
+                    .unwrap_or("Split done.").to_string();
+                let files = resp.get("files").cloned().unwrap_or(json!([]));
+                show_status(&msg)?;
+                Ok(json!({ "ok": true, "message": msg, "files": files }).to_string())
+            }
             "watch" => {
                 // runtime.listeners entry (design.changed / design.links_changed),
                 // read effect: no files, no user-storage here - just nudge the panel
@@ -632,6 +663,7 @@ impl UiGuest for Plugin {
         let row3 = Widget::Toolbar(vec![
             button("Next number", "next-number"),
             button("Save", "save-to-vault"),
+            button("Split", "split-assembly"),
             button("Atelier", "show-app"),
             button("Hide", "toggle-panel"),
         ]);

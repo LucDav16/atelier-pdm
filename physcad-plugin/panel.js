@@ -322,6 +322,7 @@ function showLinked(on) {
   vaultSection.style.display = on ? "" : "none";
   gearMenu.querySelector("#mUnlink").style.display = on ? "" : "none";
   gearMenu.querySelector("#mOpenApp").style.display = on ? "" : "none";
+  gearMenu.querySelector("#mSplit").style.display = on ? "" : "none";
   gearMenu.querySelector("#mRelink").textContent = on ? "Change vault…" : "Link to Atelier…";
 }
 
@@ -381,6 +382,23 @@ document.getElementById("gear").addEventListener("click", function () {
 document.getElementById("mRefresh").addEventListener("click", function () {
   gearMenu.style.display = "none";
   refreshVault();
+});
+document.getElementById("mSplit").addEventListener("click", function () {
+  gearMenu.style.display = "none";
+  (async function () {
+    try {
+      vaultNote.textContent = "Splitting the open assembly…";
+      var r = await physcad.commands.run("atelier_splitAssembly", {
+        vaultPath: vaultPath, folder: vaultFolder || vaultPath,
+      });
+      vaultNote.textContent = (r && r.message) || "Split done.";
+      await physcad.ui.toast(vaultNote.textContent, "success");
+      await refreshVault(true);
+    } catch (e) {
+      vaultNote.textContent = "";
+      await physcad.ui.toast((e && e.message) || "Split failed.", "error");
+    }
+  })();
 });
 document.getElementById("mOpenApp").addEventListener("click", function () {
   gearMenu.style.display = "none";

@@ -1,7 +1,7 @@
 {
   "id": "atelier-pdm",
   "name": "Atelier PDM",
-  "version": "0.3.0-beta.1",
+  "version": "0.3.0-beta.2",
   "description": "BETA. Browse the Atelier PDM vault, open parts, check out and in, take the next part number and save to the vault - right inside SolidCraft.",
   "capabilities": ["commands@0.2", "ui@0.1", "user-storage@0.1", "design@0.1"],
   "runtime": {
@@ -29,7 +29,11 @@
       {"name": "up", "effect": "edit", "input_schema": { "x-solidcraft-icon": "icons/atelier.svg","type": "object", "properties": {}}},
       {"name": "show-app", "effect": "edit", "input_schema": { "x-solidcraft-icon": "icons/atelier.svg","type": "object", "properties": {}}},
       {"name": "toggle-panel", "effect": "edit", "input_schema": { "x-solidcraft-icon": "icons/atelier.svg","type": "object", "properties": {}}},
-      {"name": "watch", "effect": "read", "input_schema": { "x-solidcraft-icon": "icons/atelier.svg","type": "object", "properties": {}}}
+      {"name": "watch", "effect": "read", "input_schema": { "x-solidcraft-icon": "icons/atelier.svg","type": "object", "properties": {}}},
+      {"name": "split-assembly", "effect": "edit", "input_schema": { "x-solidcraft-icon": "icons/atelier.svg","type": "object", "properties": {
+        "folder": {"type": "string", "title": "Vault Parts folder", "default": "", "description": "The vault Parts folder to split into (empty = the folder the panel is browsing)."},
+        "file": {"type": "string", "title": "Assembly file (optional)", "default": "", "description": "Override: split this .sc file instead of the open design."}
+      }}}
     ],
     "listeners": [
       {"entry": "watch", "on": ["design.changed", "design.links_changed"]}
@@ -40,7 +44,7 @@
         "icon": "icons/atelier.svg",
         "entries": ["about", "browse", "refresh", "select", "open", "check-out",
                      "check-in", "undo", "next-number", "reserve-number",
-                     "save-to-vault", "up", "show-app", "toggle-panel"]
+                     "save-to-vault", "up", "show-app", "toggle-panel", "split-assembly"]
       }
     ],
     "ui": {
@@ -64,6 +68,7 @@
           {"widget": {"toolbar": [
             {"label": "Next number", "icon": null, "entry": "next-number"},
             {"label": "Save", "icon": null, "entry": "save-to-vault"},
+            {"label": "Split", "icon": null, "entry": "split-assembly"},
             {"label": "Atelier", "icon": null, "entry": "show-app"},
             {"label": "Hide", "icon": null, "entry": "toggle-panel"}
           ]}},

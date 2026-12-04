@@ -817,6 +817,78 @@ def split_assembly(src_sc, parts, out_dir, cli=None, progress=None):
     return out
 
 
+def split_physcad_assembly(src_pc, parts, out_dir, progress=None):
+    """parts: [{component: name-or-id, filename, ...}]. Splits a PhysCAD assembly
+    (.physcad is plain JSON: components tree + features tagged with a component id)
+    into one .physcad per top-level component, keeping the parametric features.
+    Same return shape as split_assembly."""
+    import copy
+    with open(src_pc, encoding="utf-8") as f:
+        doc = json.load(f)
+    comps = doc.get("components") or []
+    root = next((c for c in comps if c.get("parent") in (None, "") or c.get("id") == "root"),
+                comps[0] if comps else None)
+    root_id = (root or {}).get("id")
+
+    def comp_id(ref):
+        for c in comps:
+            if c.get("id") == ref or str(c.get("id")) == str(ref):
+                return c.get("id")
+        for c in comps:
+            if c.get("name") == ref:
+                return c.get("id")
+        return None
+
+    def subtree(cid):
+        ids = {cid}
+        for c in comps:
+            if c.get("parent") == cid:
+                ids |= subtree(c["id"])
+        return ids
+
+    os.makedirs(out_dir, exist_ok=True)
+    out = []
+    for part in parts:
+        if progress:
+            progress(f"Extracting {part['filename']}…")
+        cid = comp_id(part["component"])
+        if cid is None or cid == root_id:
+            out.append({**part, "ok": False, "error": "component not found"})
+            continue
+        ids = subtree(cid)
+        p = copy.deepcopy(doc)
+        new_root = dict(root or {"id": "root", "name": part["filename"], "visible": True})
+        new_root.update({"id": "root", "parent": None, "name": part["filename"]})
+        keep_comps = [new_root]
+        for c in comps:
+            if c.get("id") in ids and c.get("id") != root_id:
+                c2 = dict(c)
+                if c2.get("parent") == root_id:
+                    c2["parent"] = "root"
+                keep_comps.append(c2)
+        p["components"] = keep_comps
+        p["features"] = [f for f in (doc.get("features") or []) if f.get("component") in ids]
+        bp = doc.get("bodyProps") or {}
+        keep_bodies = set()
+        for f in p["features"]:
+            for k in ("body", "bodies", "body_names", "bodyIds"):
+                v = f.get(k)
+                if isinstance(v, str):
+                    keep_bodies.add(v)
+                elif isinstance(v, list):
+                    keep_bodies.update(str(x) for x in v)
+        p["bodyProps"] = {k: v for k, v in bp.items() if not keep_bodies or k in keep_bodies}
+        p["name"] = part["filename"]
+        p["activeComponent"] = "root"
+        p.pop("rollback", None)
+        p.pop("thumbnail", None)
+        target = os.path.join(out_dir, part["filename"] + ".physcad")
+        with open(target, "w", encoding="utf-8") as f:
+            json.dump(p, f, indent=1)
+        out.append({**part, "ok": True, "mode": "parametric (document JSON)", "drawings": 0, "error": ""})
+    return out
+
+
 def _vault_folders():
     try:
         s = {i.folder for i in E.INDEX.files.values() if i.folder and not i.folder.startswith("_")}

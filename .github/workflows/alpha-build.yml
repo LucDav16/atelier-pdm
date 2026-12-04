@@ -65,6 +65,6 @@ jobs:
           TAG=alpha-untested
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --prerelease --title "Alpha-untested (do not use in production)" \
-              --notes "Automated alpha builds from branch test/next-release. **Untested on Linux/macOS** - see PORTING.md. Windows build is tested."
+              --notes "Automated alpha builds from branch \`test/next-release\`. **The Linux and macOS builds are UNTESTED ALPHAS and need development** - only the Windows build is tested (see PORTING.md for the porting status and test matrix). Report issues on the repo."
           fi
           gh release upload "$TAG" "${{ matrix.artifact }}" --clobber
