@@ -622,3 +622,38 @@ physcad.commands.register({
   },
 });
 
+/* PhysCAD 0.9.30+ keeps linked parts (Add to File, linked) in sync with their
+ * files. These two thin commands expose Sync Linked Parts and Check Linked
+ * Parts to the panel, so converted/linked assemblies can be refreshed without
+ * leaving PhysCAD. On older PhysCAD they simply report that the command is
+ * unknown. */
+physcad.commands.register({
+  id: "atelier_syncLinked",
+  title: "Atelier PDM: Sync linked parts",
+  description: "Bring linked parts (added with Add to File, linked) up to their files' latest (document.syncLinked).",
+  params: { type: "object", properties: {}, additionalProperties: false },
+  async run() {
+    try {
+      var r = await physcad.commands.run("document.syncLinked", {});
+      return r || { synced: true };
+    } catch (e) {
+      throw new Error("Sync linked parts isn't available in this PhysCAD (" + ((e && e.message) || e) + ").");
+    }
+  },
+});
+
+physcad.commands.register({
+  id: "atelier_checkLinks",
+  title: "Atelier PDM: Check linked parts",
+  description: "Check each linked part's file now: ok, changed (sync available) or missing (document.checkLinks).",
+  params: { type: "object", properties: {}, additionalProperties: false },
+  async run() {
+    try {
+      var r = await physcad.commands.run("document.checkLinks", {});
+      return r || { checked: true };
+    } catch (e) {
+      throw new Error("Check linked parts isn't available in this PhysCAD (" + ((e && e.message) || e) + ").");
+    }
+  },
+});
+

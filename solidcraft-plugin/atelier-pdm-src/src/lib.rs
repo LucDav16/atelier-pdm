@@ -572,6 +572,8 @@ impl EntryGuest for Plugin {
                     .unwrap_or("Split done.").to_string();
                 let files = resp.get("files").cloned().unwrap_or(json!([]));
                 show_status(&msg)?;
+                // Re-list the current folder so the new parts show in the table at once.
+                let _ = browse_to(&last_folder());
                 Ok(json!({ "ok": true, "message": msg, "files": files }).to_string())
             }
             "watch" => {

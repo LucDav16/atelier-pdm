@@ -323,6 +323,8 @@ function showLinked(on) {
   gearMenu.querySelector("#mUnlink").style.display = on ? "" : "none";
   gearMenu.querySelector("#mOpenApp").style.display = on ? "" : "none";
   gearMenu.querySelector("#mSplit").style.display = on ? "" : "none";
+  gearMenu.querySelector("#mSync").style.display = on ? "" : "none";
+  gearMenu.querySelector("#mCheckLinks").style.display = on ? "" : "none";
   gearMenu.querySelector("#mRelink").textContent = on ? "Change vault…" : "Link to Atelier…";
 }
 
@@ -403,6 +405,26 @@ document.getElementById("mSplit").addEventListener("click", function () {
 document.getElementById("mOpenApp").addEventListener("click", function () {
   gearMenu.style.display = "none";
   openAtelier();
+});
+async function runDocCommand(id, okMsg) {
+  try {
+    vaultNote.textContent = okMsg + "…";
+    var r = await physcad.commands.run(id, {});
+    var txt = typeof r === "string" ? r : JSON.stringify(r);
+    vaultNote.textContent = "";
+    await physcad.ui.toast(txt.length > 160 ? txt.slice(0, 160) + "…" : (txt || okMsg), "success");
+  } catch (e) {
+    vaultNote.textContent = "";
+    await physcad.ui.toast((e && e.message) || "Failed.", "error");
+  }
+}
+document.getElementById("mSync").addEventListener("click", function () {
+  gearMenu.style.display = "none";
+  runDocCommand("atelier_syncLinked", "Syncing linked parts");
+});
+document.getElementById("mCheckLinks").addEventListener("click", function () {
+  gearMenu.style.display = "none";
+  runDocCommand("atelier_checkLinks", "Checking linked parts");
 });
 document.getElementById("mRelink").addEventListener("click", function () {
   gearMenu.style.display = "none";
