@@ -1675,9 +1675,13 @@ def _run(cmd, out, timeout, label):
 
 
 def _solidcraft_cli(src, out, timeout=300):
-    ok, msg, res = _run(["solidcraft-cli", "run", "--in", src, "--out", out], out, timeout, "solidcraft-cli")
+    # --quality finest: STEP/IGES exports are analytic B-rep either way, but any
+    # mesh output (STL/OBJ/3MF) then uses the finest chord the CLI allows.
+    ok, msg, res = _run(["solidcraft-cli", "run", "--in", src, "--out", out, "--quality", "finest"],
+                        out, timeout, "solidcraft-cli")
     if not ok and res is not None:
-        ok, msg, _ = _run(["solidcraft-cli", "run", src, "--out", out], out, timeout, "solidcraft-cli")
+        ok, msg, _ = _run(["solidcraft-cli", "run", src, "--out", out, "--quality", "finest"],
+                          out, timeout, "solidcraft-cli")
     return ok, msg
 
 
