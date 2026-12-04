@@ -1,3 +1,5 @@
+# Build/runtime dependencies for Atelier PDM (used by build.bat and CI).
+pyinstaller
 cryptography
 pypdf
 pystray

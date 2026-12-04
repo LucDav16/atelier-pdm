@@ -1,0 +1,70 @@
+# Alpha builds for Linux and macOS (and Windows) from the test branch.
+# Every push to test/next-release rebuilds all three and refreshes the
+# "alpha-untested" prerelease. These are UNTESTED on their OS - the app is
+# only exercised on Windows so far (see PORTING.md for the test matrix).
+name: Alpha build (untested)
+
+on:
+  push:
+    branches: [test/next-release]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact: AtelierPDM-3.2.8-alpha-windows-x64.zip
+          - os: ubuntu-22.04
+            artifact: AtelierPDM-3.2.8-alpha-linux-x64.zip
+            needs_tk: true
+          - os: macos-latest
+            artifact: AtelierPDM-3.2.8-alpha-macos-arm64.zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Linux system deps (tkinter)
+        if: ${{ matrix.needs_tk }}
+        run: sudo apt-get update && sudo apt-get install -y python3-tk
+
+      - name: Install Python packages
+        run: python -m pip install --upgrade pip pyinstaller -r requirements.txt
+
+      - name: Read the version
+        id: ver
+        shell: bash
+        run: echo "APPVER=$(python -c 'import atelier_version; print(atelier_version.VERSION)')" >> "$GITHUB_OUTPUT"
+
+      - name: Build the program (PyInstaller onedir)
+        run: python -m PyInstaller --noconfirm --clean --distpath dist --workpath build atelier.spec
+
+      - name: Zip the build
+        shell: bash
+        run: |
+          cd "dist/Atelier PDM"
+          zip -qr "../${{ matrix.artifact }}" .
+          cd ..
+          mv "${{ matrix.artifact }}" ..
+
+      - name: Publish/refresh the alpha-untested prerelease
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -e
+          TAG=alpha-untested
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --prerelease --title "Alpha-untested (do not use in production)" \
+              --notes "Automated alpha builds from branch test/next-release. **Untested on Linux/macOS** - see PORTING.md. Windows build is tested."
+          fi
+          gh release upload "$TAG" "${{ matrix.artifact }}" --clobber

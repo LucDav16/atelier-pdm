@@ -9,7 +9,7 @@ a = Analysis(
     datas=[(n, d) for n, d in [("atelier.ico", "icons"), ("atelier_solidcraft.ico", "icons"),
                            ("atelier_physcad.ico", "icons"), ("atelier_cam.ico", "icons"),
                            ("Atelier PDM Manual.pdf", "docs")]],
-    hiddenimports=["atelier_version", "atelier_pdm", "atelier_panel", "atelier_secure", "atelier_setup", "atelier_cam",
+    hiddenimports=["atelier_version", "atelier_platform", "atelier_pdm", "atelier_panel", "atelier_secure", "atelier_setup", "atelier_cam",
                    "atelier_cam_ui", "atelier_finder", "atelier_themes", "atelier_numbering", "atelier_viewer", "atelier_ux", "atelier_pro", "atelier_polish", "atelier_guide", "atelier_flow", "atelier_access", "atelier_states", "atelier_v29", "atelier_layout", "atelier_tray", "pystray", "PIL", "pypdf", "atelier_help_text", "_logo_pngs", "cryptography.hazmat.primitives.ciphers.aead"],
     excludes=["numpy", "pandas", "matplotlib", "scipy", "PyQt5", "PySide6", "IPython"],
     noarchive=False,
