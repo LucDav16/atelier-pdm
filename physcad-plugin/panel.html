@@ -6,6 +6,11 @@
   #gearMenu div { padding: 6px 10px; border-radius: 5px; cursor: pointer; white-space: nowrap; }
   #gearMenu div:hover { background: rgba(128,128,128,.25); }
   .actions button { white-space: nowrap; }
+  /* The vault browser is a fixed-height box: a short folder shows mostly
+   * empty space, a full one scrolls - the panel itself never grows. */
+  #vaultList { height: 240px; overflow-y: auto; border: 1px solid rgba(128,128,128,.35);
+               border-radius: 6px; padding: 4px; }
+  #vaultList:empty { height: 60px; }
   .grp { cursor: pointer; padding: 3px 4px; border-radius: 4px; display: flex;
          justify-content: space-between; gap: 6px; align-items: center; }
   .grp:hover { background: rgba(128,128,128,.18); }
@@ -83,6 +88,9 @@
   </div>
   <p class="note" id="folderNote"></p>
   <p class="note" id="vaultNote"></p>
+  <p class="note">Files here are PhysCAD <b>.physcad</b> documents (STEP/STL also open).
+  An open assembly: <b>⚙ › Split assembly…</b> saves each component as its own numbered
+  part in this folder. In SolidCraft the same job uses .sc assemblies, split into .scprt parts.</p>
 </div>
 
 <script src="panel.js"></script>

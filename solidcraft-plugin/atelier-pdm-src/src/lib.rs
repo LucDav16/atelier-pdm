@@ -426,7 +426,8 @@ impl EntryGuest for Plugin {
             serde_json::from_str(&params).map_err(|e| invalid("params", e))?;
         match entry.as_str() {
             "about" => {
-                Ok(json!({ "plugin": "Atelier PDM", "version": PLUGIN_VERSION }).to_string())
+                Ok(json!({ "plugin": "Atelier PDM", "version": PLUGIN_VERSION,
+                    "note": "BETA - a light companion panel. For the full feature set inside SolidCraft (new parts, follow, save properties, revisions, export, history) use Atelier's own overlay window - the Atelier button in this panel opens it." }).to_string())
             }
             "browse" => {
                 let folder = param_str(&params, "folder").unwrap_or_default();
