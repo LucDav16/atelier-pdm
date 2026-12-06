@@ -666,9 +666,11 @@ def read_sc_info(src_sc):
             "drawings": len(zdrawings)}
 
 
-def split_assembly(src_sc, parts, out_dir, cli=None, progress=None):
+def split_assembly(src_sc, parts, out_dir, cli=None, progress=None, part_ext=".scprt"):
     """parts: [{component: name-or-id, filename: '01_0007 Name', description, revision, project}].
-    Writes '<filename>.sc' per part into out_dir. Returns one info dict per part."""
+    Writes '<filename><part_ext>' per part into out_dir (SolidCraft 0.55+ file kinds:
+    parts are .scprt, assemblies .scasm - same container, different label).
+    Returns one info dict per part."""
     import shutil
     cli = cli or _find_cli()
     os.makedirs(out_dir, exist_ok=True)
@@ -711,7 +713,7 @@ def split_assembly(src_sc, parts, out_dir, cli=None, progress=None):
             progress(f"Extracting {part['filename']}…")
         cid = comp_id(part["component"])
         cname = next((c["name"] for c in comps if c["id"] == cid), str(part["component"]))
-        target = os.path.join(out_dir, part["filename"] + ".sc")
+        target = os.path.join(out_dir, part["filename"] + part_ext)
         if os.path.isfile(target):
             os.remove(target)
         # 0. a linked component's real part file already exists - copy it (keeps the
@@ -1098,12 +1100,12 @@ def _run_split(app, plan, cli):
             if not r["ok"]:
                 _app_log(app, f"✖  {r['filename']}: {r['error']}", "error")
                 continue
-            lvl, msg = E.add_files_to_vault([os.path.join(work, r["filename"] + ".sc")],
+            lvl, msg = E.add_files_to_vault([os.path.join(work, r["filename"] + ".scprt")],
                                             r["folder"], comment=f"Split from assembly "
                                             f"'{os.path.basename(plan['src'])}'")[0]
             if lvl == "ok":
                 try:
-                    E.save_metadata(r["filename"] + ".sc", E.clean_part_name(r["filename"]),
+                    E.save_metadata(r["filename"] + ".scprt", E.clean_part_name(r["filename"]),
                                     r["pn"], r["description"])
                 except Exception:                               # noqa: BLE001
                     pass

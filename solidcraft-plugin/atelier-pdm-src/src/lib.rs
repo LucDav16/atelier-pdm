@@ -576,6 +576,44 @@ impl EntryGuest for Plugin {
                 let _ = browse_to(&last_folder());
                 Ok(json!({ "ok": true, "message": msg, "files": files }).to_string())
             }
+            "rev" => {
+                // Up-issue the selected part (minor/major), like the overlay's Revision menu.
+                let row = selected_row(&params)?;
+                let bump = param_str(&params, "bump").unwrap_or_else(|| "minor".to_string());
+                let resp = bridge("rev", json!({ "file": row, "bump": bump }))?;
+                if is_queued(&resp) {
+                    return queued_reply(&resp);
+                }
+                let msg = resp.get("message").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                show_status(&msg)?;
+                let _ = show_selected(&row);
+                Ok(json!({ "ok": true, "message": msg,
+                            "revision": resp.get("revision").cloned().unwrap_or(json!("")) }).to_string())
+            }
+            "export" => {
+                // Export STEP & PDF of the selected part, like the overlay's Export button.
+                let row = selected_row(&params)?;
+                let resp = bridge("export", json!({ "file": row }))?;
+                if is_queued(&resp) {
+                    return queued_reply(&resp);
+                }
+                let msg = resp.get("message").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                show_status(&msg)?;
+                Ok(json!({ "ok": resp.get("ok") == Some(&json!(true)), "message": msg,
+                            "results": resp.get("results").cloned().unwrap_or(json!([])) }).to_string())
+            }
+            "history" => {
+                // The selected part's audit trail, like the overlay's History button.
+                let row = selected_row(&params)?;
+                let resp = bridge("history", json!({ "file": row }))?;
+                if is_queued(&resp) {
+                    return queued_reply(&resp);
+                }
+                let msg = resp.get("message").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                show_status(&msg)?;
+                Ok(json!({ "ok": true, "message": msg,
+                            "rows": resp.get("rows").cloned().unwrap_or(json!([])) }).to_string())
+            }
             "watch" => {
                 // runtime.listeners entry (design.changed / design.links_changed),
                 // read effect: no files, no user-storage here - just nudge the panel
@@ -669,6 +707,11 @@ impl UiGuest for Plugin {
             button("Atelier", "show-app"),
             button("Hide", "toggle-panel"),
         ]);
+        let row4 = Widget::Toolbar(vec![
+            button("Rev", "rev"),
+            button("Export", "export"),
+            button("History", "history"),
+        ]);
         let table = Widget::Table(TableSpec {
             bind: "/parts".into(),
             row_id: "id".into(),
@@ -703,7 +746,7 @@ impl UiGuest for Plugin {
                 on_change: None,
             }],
         });
-        let group = Widget::Group(vec![1, 2, 3, 4, 5, 6]);
+        let group = Widget::Group(vec![1, 2, 3, 4, 5, 6, 7]);
         Declarations {
             ui_version: 1,
             panels: vec![PanelSpec {
@@ -717,6 +760,7 @@ impl UiGuest for Plugin {
                         Node { widget: row1 },
                         Node { widget: row2 },
                         Node { widget: row3 },
+                        Node { widget: row4 },
                         Node { widget: table },
                         Node { widget: info },
                         Node { widget: status },

@@ -1,9 +1,9 @@
 {
   "id": "com.atelier.pdm",
   "name": "Atelier PDM",
-  "version": "1.7.1",
+  "version": "1.7.2",
   "author": "Atelier",
-  "description": "Links to your Atelier PDM vault: part properties, open files, check out and in, next part number, split assemblies into numbered parts.",
+  "description": "BETA - not fully functional yet. Links to your Atelier PDM vault: part properties, open files, check out and in, next part number, split assemblies into numbered parts, up-issue revisions, export STEP/PDF, audit history.",
   "apiVersion": 1,
   "main": "main.js",
   "icon": "icon.svg",

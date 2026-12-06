@@ -55,7 +55,7 @@ SETUP_FOLDER = "CAM Setups"
 CAM_DIR_NAME = "_CAM"
 LIB_FILE = "library.json"
 MACHINE_FILE = "machine.json"
-CAD_EXTS = (".step", ".stp", ".stl", ".iges", ".igs", ".obj", ".dxf", ".fcstd", ".sc", ".physcad")
+CAD_EXTS = (".step", ".stp", ".stl", ".iges", ".igs", ".obj", ".dxf", ".fcstd", ".sc", ".scprt", ".scasm", ".scsht", ".physcad")
 BLOCKED_SETUP_EXTS = {".exe", ".bat", ".cmd", ".py", ".pyw", ".vbs", ".ps1", ".msi", ".dll", ".lnk"}
 KIND_LABEL = {"nc": "NC program", "setup": "CAM setup"}
 

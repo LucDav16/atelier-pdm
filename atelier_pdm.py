@@ -143,7 +143,7 @@ _NO_WINDOW = {"creationflags": 0x08000000} if sys.platform == "win32" else {}
 #   exports    what the converter can produce from a model
 # -----------------------------------------------------------------------------
 _DEFAULT_CAD_APPS = {
-    "solidcraft": {"label": "SolidCraft", "models": [".sc"], "drawings": [".scdwg", ".drw"],
+    "solidcraft": {"label": "SolidCraft", "models": [".sc", ".scprt", ".scasm", ".scsht"], "drawings": [".scdwg", ".drw"],
                    "launch": ["solidcraft"], "converter": "solidcraft-cli", "exports": ["stl", "step", "pdf"]},
     "freecad": {"label": "FreeCAD", "models": [".fcstd"], "drawings": [],
                 "launch": ["FreeCAD", "freecad"], "converter": "freecad", "exports": ["stl", "step"]},

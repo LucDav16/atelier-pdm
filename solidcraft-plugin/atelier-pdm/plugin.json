@@ -1,8 +1,8 @@
 {
   "id": "atelier-pdm",
   "name": "Atelier PDM",
-  "version": "0.3.0-beta.3",
-  "description": "BETA. Browse the Atelier PDM vault, open parts, check out and in, take the next part number and save to the vault - right inside SolidCraft.",
+  "version": "0.3.0-beta.4",
+  "description": "BETA - not fully functional yet. Browse the Atelier PDM vault, open parts, check out and in, take the next part number, split assemblies, up-issue revisions, export STEP/PDF, read history - right inside SolidCraft.",
   "capabilities": ["commands@0.2", "ui@0.1", "user-storage@0.1", "design@0.1"],
   "runtime": {
     "module": "atelier-pdm.wasm",
@@ -32,8 +32,13 @@
       {"name": "watch", "effect": "read", "input_schema": { "x-solidcraft-icon": "icons/atelier.svg","type": "object", "properties": {}}},
       {"name": "split-assembly", "effect": "edit", "input_schema": { "x-solidcraft-icon": "icons/atelier.svg","type": "object", "properties": {
         "folder": {"type": "string", "title": "Vault Parts folder", "default": "", "description": "The vault Parts folder to split into (empty = the folder the panel is browsing)."},
-        "file": {"type": "string", "title": "Assembly file (optional)", "default": "", "description": "Override: split this .sc file instead of the open design."}
-      }}}
+        "file": {"type": "string", "title": "Assembly file (optional)", "default": "", "description": "Override: split this .sc/.scasm file instead of the open design."}
+      }}},
+      {"name": "rev", "effect": "edit", "input_schema": { "x-solidcraft-icon": "icons/atelier.svg","type": "object", "properties": {
+        "bump": {"type": "string", "title": "Bump", "default": "minor", "description": "minor or major revision bump for the selected part."}
+      }}},
+      {"name": "export", "effect": "edit", "input_schema": { "x-solidcraft-icon": "icons/atelier.svg","type": "object", "properties": {}}},
+      {"name": "history", "effect": "read", "input_schema": { "x-solidcraft-icon": "icons/atelier.svg","type": "object", "properties": {}}}
     ],
     "listeners": [
       {"entry": "watch", "on": ["design.changed", "design.links_changed"]}
@@ -44,7 +49,8 @@
         "icon": "icons/atelier.svg",
         "entries": ["about", "browse", "refresh", "select", "open", "check-out",
                      "check-in", "undo", "next-number", "reserve-number",
-                     "save-to-vault", "up", "show-app", "toggle-panel", "split-assembly"]
+                     "save-to-vault", "up", "show-app", "toggle-panel", "split-assembly",
+                     "rev", "export", "history"]
       }
     ],
     "ui": {
@@ -54,7 +60,7 @@
         "title": "Atelier PDM",
         "zones": ["right", "left", "bottom"],
         "layout": {"root": 0, "nodes": [
-          {"widget": {"group": [1, 2, 3, 4, 5, 6]}},
+          {"widget": {"group": [1, 2, 3, 4, 5, 6, 7]}},
           {"widget": {"toolbar": [
             {"label": "Refresh", "icon": null, "entry": "refresh"},
             {"label": "Up", "icon": null, "entry": "up"},
@@ -71,6 +77,11 @@
             {"label": "Split", "icon": null, "entry": "split-assembly"},
             {"label": "Atelier", "icon": null, "entry": "show-app"},
             {"label": "Hide", "icon": null, "entry": "toggle-panel"}
+          ]}},
+          {"widget": {"toolbar": [
+            {"label": "Rev", "icon": null, "entry": "rev"},
+            {"label": "Export", "icon": null, "entry": "export"},
+            {"label": "History", "icon": null, "entry": "history"}
           ]}},
           {"widget": {"table": {
             "bind": "/parts",

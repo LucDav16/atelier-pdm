@@ -155,6 +155,10 @@ function updateButtons() {
   btnIn.disabled = off || !(selected && st && st.locked === "mine");
   btnUndo.disabled = off || !(selected && st && st.locked === "mine");
   btnSaveChanges.disabled = off || !openPartMatch();
+  ["revBtn", "exportBtn", "historyBtn"].forEach(function (id) {
+    var b = document.getElementById(id);
+    if (b) b.disabled = off || !selected;
+  });
   fileNote.textContent = selected
     ? selected + " — " + ((st && st.text) || "state unknown")
     : "";
@@ -443,7 +447,7 @@ document.addEventListener("click", function (e) {
 
 /* ---------------------------------------------------- actions on a file */
 
-async function act(action, quiet) {
+async function act(action, quiet, extra) {
   if (!selected) return;
   if (panelSwitch === "off") {
     fileNote.textContent = "The Atelier panel is switched off in Atelier PDM (Administration › CAD Apps).";
@@ -451,8 +455,9 @@ async function act(action, quiet) {
   }
   try {
     fileNote.textContent = "Asking Atelier to " + action.replace("_", " ") + "…";
-    var r = await physcad.commands.run("atelier_request",
-      { vaultPath: vaultPath, action: action, file: selected });
+    var req = { vaultPath: vaultPath, action: action, file: selected };
+    if (extra) { for (var k in extra) { req[k] = extra[k]; } }
+    var r = await physcad.commands.run("atelier_request", req);
     if (!quiet) await physcad.ui.toast((r && r.message) || "Done.", (r && r.ok) === false ? "error" : "success");
     await refreshVault();
   } catch (e) {
@@ -631,6 +636,29 @@ btnSaveChanges.addEventListener("click", saveChanges);
 document.getElementById("peekNum").addEventListener("click", function () { nextNumber(false); });
 document.getElementById("reserveNum").addEventListener("click", function () { nextNumber(true); });
 document.getElementById("saveVault").addEventListener("click", saveToVault);
+
+/* Rev / Export / History on the selected vault part (same actions as the
+ * Atelier overlay's Revision menu, Export and History buttons). */
+document.getElementById("revBtn").addEventListener("click", function () { act("rev", false, { bump: "minor" }); });
+document.getElementById("exportBtn").addEventListener("click", function () { act("export"); });
+document.getElementById("historyBtn").addEventListener("click", async function () {
+  if (!selected) return;
+  try {
+    fileNote.textContent = "Reading history…";
+    var r = await physcad.commands.run("atelier_request",
+      { vaultPath: vaultPath, action: "history", file: selected });
+    var rows = (r && r.rows) || [];
+    var lines = rows.map(function (row) {
+      return (row[0] || "") + "  " + (row[1] || "") + "  " + (row[2] || "") +
+             (row[3] ? "  " + row[3] : "") + (row[4] ? "  — " + row[4] : "");
+    });
+    fileNote.textContent = lines.length ? lines.join("\n") : (r && r.message) || "No history yet.";
+    await physcad.ui.toast((r && r.message) || (lines.length + " event(s)."), "success");
+  } catch (e) {
+    fileNote.textContent = (e && e.message) || "Couldn't read the history.";
+    await physcad.ui.toast((e && e.message) || "Couldn't read the history.", "error");
+  }
+});
 
 // Refresh whenever the document changes or the selection moves.
 physcad.events.on("documentOpened", reload);

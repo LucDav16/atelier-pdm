@@ -873,8 +873,8 @@ def handle_request(req):
         if not src or not os.path.isfile(src):
             return {"ok": False, "message": "No assembly file given (save/open the assembly first)."}
         low = str(src).lower()
-        if not low.endswith((".sc", ".physcad")):
-            return {"ok": False, "message": "Split works on .sc or .physcad assemblies, not this file."}
+        if not low.endswith((".sc", ".scasm", ".scprt", ".physcad")):
+            return {"ok": False, "message": "Split works on .sc/.scasm or .physcad assemblies, not this file."}
         # the plugins work in the working folder (sandbox); accept absolute or sandbox-relative
         if not os.path.isabs(src):
             src = os.path.join(E.LOCAL_WORKSPACE, src)
@@ -941,7 +941,7 @@ def handle_request(req):
                 res = split_assembly(src, parts, work, cli=cli)
             files = []
             for r in res:
-                entry = {"file": r.get("filename", "") + (".physcad" if low.endswith(".physcad") else ".sc"),
+                entry = {"file": r.get("filename", "") + (".physcad" if low.endswith(".physcad") else ".scprt"),
                          "ok": bool(r.get("ok")), "mode": r.get("mode", ""), "error": r.get("error", "")}
                 if r.get("ok"):
                     lvl, msg = E.add_files_to_vault([os.path.join(work, entry["file"])], rel,
@@ -1131,6 +1131,49 @@ def handle_request(req):
         life = fl.badge(name) if fl is not None else ""
         return {"ok": True, "file": name, "status": st, "revision": rec.get("revision") or "", "state": life,
                 "locked_by": rec.get("locked_by") or "", "message": f"{name}  {rec.get('revision') or ''}  {st}  {life}"}
+    if action == "rev":
+        # Up-issue the selected part: file, bump (minor|major), optional rev/comment.
+        name = target
+        if name not in E.INDEX.files:
+            return {"ok": False, "message": f"'{name}' is not in the vault."}
+        rec = E.INDEX.records.get(name) or {}
+        curr = rec.get("revision") or "A-01"
+        bump = str(req.get("bump") or "minor").lower()
+        nr = str(req.get("rev") or "").strip().upper()
+        if not nr:
+            nr = E.calculate_next_rev(curr, bump) or ""
+        if not nr:
+            return {"ok": False, "message": f"Couldn't work out the next revision after {curr}."}
+        comment = str(req.get("comment") or "").strip() or f"Up-issued from the CAD plugin ({bump})"
+        try:
+            res = E.up_issue(name, nr, comment)
+            lvl, msg = (res if isinstance(res, (list, tuple)) else ("ok", str(res)))[:2]
+            return {"ok": lvl == "ok", "message": msg, "file": name, "revision": nr, "previous": curr}
+        except Exception as e:                                  # noqa: BLE001
+            log_error("plugin rev")
+            return {"ok": False, "message": f"Up-issue failed: {e}"}
+    if action == "export":
+        # Export STEP & PDF of the selected part into Manufacturing_Output.
+        name = target
+        if name not in E.INDEX.files:
+            return {"ok": False, "message": f"'{name}' is not in the vault."}
+        try:
+            res = E.export_deliverables(name)
+            msgs = [m for _l, m in res]
+            return {"ok": any(l == "ok" for l, _m in res), "results": res,
+                    "message": "; ".join(msgs) or "Nothing exported.", "file": name}
+        except Exception as e:                                  # noqa: BLE001
+            log_error("plugin export")
+            return {"ok": False, "message": f"Export failed: {e}"}
+    if action == "history":
+        name = target
+        try:
+            rows = E.get_audit(name)
+            return {"ok": True, "file": name, "rows": [list(r) for r in rows],
+                    "message": f"{len(rows)} event(s) for {name}."}
+        except Exception as e:                                  # noqa: BLE001
+            log_error("plugin history")
+            return {"ok": False, "message": f"Couldn't read history: {e}"}
     fn = {"check_out": E.check_out, "check_in": E.check_in, "undo": E.undo_check_out}.get(action)
     if fn is None:
         return {"ok": False, "message": f"Unknown request '{action}'."}

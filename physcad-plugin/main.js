@@ -391,7 +391,7 @@ async function askAtelier(root, req) {
 physcad.commands.register({
   id: "atelier_request",
   title: "Atelier PDM: Ask Atelier",
-  description: "Send a request to the Atelier PDM app (open, check_out, check_in, undo, next_number, ping) and wait for its answer.",
+  description: "Send a request to the Atelier PDM app (open, check_out, check_in, undo, next_number, save_to_vault, split, rev, export, history, ping) and wait for its answer.",
   params: {
     type: "object",
     properties: {
@@ -401,6 +401,9 @@ physcad.commands.register({
       folder: { type: "string" },
       reserve: { type: "boolean" },
       noLaunch: { type: "boolean" },
+      bump: { type: "string" },
+      comment: { type: "string" },
+      rev: { type: "string" },
     },
     required: ["vaultPath", "action"],
     additionalProperties: false,
@@ -413,6 +416,9 @@ physcad.commands.register({
     if (args.folder) req.folder = args.folder;
     if (args.reserve) req.reserve = true;
     if (args.noLaunch) req.no_launch = true;
+    if (args.bump) req.bump = args.bump;
+    if (args.comment) req.comment = args.comment;
+    if (args.rev) req.rev = args.rev;
     req.app = "physcad";      // open STEP/STL copies in PhysCAD, not another program
     return askAtelier(root, req);
   },
