@@ -1444,6 +1444,21 @@ def create_from_template(template_name, new_name, target_rel):
                   f"check in to add it to '{folder}'."), filename
 
 
+def pn_in_use(pn):
+    """True when part number pn is already taken by a vault file (name or record)."""
+    if not pn:
+        return False
+    if any(f == pn or f.startswith(pn + " ") or f.startswith(pn + ".") for f in INDEX.files):
+        return True
+    try:
+        with db() as c:
+            r = c.execute("SELECT 1 FROM files WHERE part_number=? OR filename LIKE ? OR filename=? LIMIT 1",
+                          (pn, pn + " %", pn)).fetchone()
+        return bool(r)
+    except sqlite3.Error:
+        return False
+
+
 def add_files_to_vault(paths, target_rel, comment=""):
     results = []
     dest_dir = folder_abs(target_rel)
@@ -1457,16 +1472,30 @@ def add_files_to_vault(paths, target_rel, comment=""):
             results.append(("warn", f"Skipped '{orig}': unsupported file type."))
             continue
         name, pn, part = orig, "", clean_part_name(stem)
+        note = ""
         numbering = numbering_for_target(target_rel, ext)
-        if numbering and not is_numbered_name(stem):
-            try:
-                pn = reserve_number(*numbering)
-            except ValueError as e:
-                results.append(("error", str(e)))
-                continue
-            name = f"{pn} {part}{ext}"
-        elif parse_pn(stem):
-            pn = parse_pn(stem)[3]
+        parsed = parse_pn(stem)
+        if numbering:
+            prefix, kind = numbering
+            if parsed and parsed[0] == prefix:
+                # A number that belongs to THIS project: keep it, unless it is taken.
+                if pn_in_use(parsed[3]):
+                    results.append(("warn", f"Skipped '{orig}': part number {parsed[3]} is already used in the vault."))
+                    continue
+                pn = parsed[3]
+            else:
+                # Unnumbered, or numbered for ANOTHER project (e.g. 02_… into 01_Parts):
+                # give it the next number of this folder's series so folder and number agree.
+                if parsed:
+                    note = f" (renumbered from {parsed[3]}, which belongs to project {parsed[0]})"
+                try:
+                    pn = reserve_number(prefix, kind)
+                except ValueError as e:
+                    results.append(("error", str(e)))
+                    continue
+                name = f"{pn} {part}{ext}"
+        elif parsed:
+            pn = parsed[3]
         if name in INDEX.files or get_record(name):
             results.append(("warn", f"Skipped '{orig}': a file called '{name}' is already in the vault."))
             continue
@@ -1479,9 +1508,9 @@ def add_files_to_vault(paths, target_rel, comment=""):
             c.execute("INSERT INTO files (filename, revision, hash, is_library, folder_path, last_updated, "
                       "part_number, part_name) VALUES (?, 'A-01', ?, ?, ?, ?, ?, ?)",
                       (name, get_file_hash(dst), 1 if is_library_path(dst) else 0, folder, now_ts(), pn, part))
-        log_audit(name, "Added to Vault", "A-01", comment or f"Imported from {src}")
+        log_audit(name, "Added to Vault", "A-01", (comment or f"Imported from {src}") + note)
         renamed = f" as '{name}'" if name != orig else ""
-        results.append(("ok", f"Added '{orig}'{renamed} to '{folder}'."))
+        results.append(("ok", f"Added '{orig}'{renamed} to '{folder}'.{note}"))
     return results
 
 
@@ -4194,7 +4223,8 @@ class AtelierApp:
                 "Convert & Import",
                 f"{numbered} of the {len(files)} file(s) already carry a part number in their name "
                 "(e.g. 01_0009…).\n\n"
-                "Yes - keep those numbers (a file whose number is already in the vault is skipped).\n"
+                "Yes - keep those numbers (a number already used in the vault is skipped; a number from\n"
+                "ANOTHER project, e.g. 02_… into this 01_ folder, is renumbered into this folder's series).\n"
                 "No - ignore them and give every file the next number in the folder.",
                 parent=self.root)
         else:
