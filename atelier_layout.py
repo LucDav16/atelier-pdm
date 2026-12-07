@@ -219,7 +219,15 @@ def _flow_layout(bar, groups, padx, pady, gap):
     """Places the toolbar's widgets left to right, wrapping onto a new row when the
     window is too narrow. The right-packed group stays pinned to the right edge of
     its row. Nothing is ever crushed to a sliver or cut off."""
-    W = bar.winfo_width() - padx * 2
+    # Lay out for the width actually visible on screen: a window opened wider than
+    # the current monitor (different screen) must wrap as if it were clamped.
+    try:
+        top = bar.winfo_toplevel()
+        sw = top.winfo_screenwidth()
+        vis = min(bar.winfo_width(), sw - max(0, top.winfo_x()) - 8)
+    except Exception:                                           # noqa: BLE001
+        vis = bar.winfo_width()
+    W = max(80, vis) - padx * 2
     if W < 80 or not any(groups):
         return False
     left, right = groups
@@ -316,6 +324,7 @@ def flow_toolbar(app):
             _flow_layout(bar, bar._atl_flow, padx, pady, gap)
 
         job = {"id": None}
+        last_screen = {"wh": None}
 
         def later(_e=None):
             if job["id"] is not None:
@@ -323,8 +332,22 @@ def flow_toolbar(app):
                     bar.after_cancel(job["id"])
                 except Exception:                           # noqa: BLE001
                     pass
+            # moved to another monitor / screen size changed: clamp the window again
+            try:
+                top = bar.winfo_toplevel()
+                wh = (top.winfo_screenwidth(), top.winfo_screenheight())
+                if last_screen["wh"] not in (None, wh):
+                    last_screen["wh"] = wh
+                    clamp = getattr(app, "_clamp_to_screen", None)
+                    if clamp:
+                        clamp()
+                else:
+                    last_screen["wh"] = wh
+            except Exception:                               # noqa: BLE001
+                pass
             job["id"] = bar.after(60, run)
         bar.bind("<Configure>", later, add="+")
+        bar.winfo_toplevel().bind("<Configure>", later, add="+")
         bar.after_idle(run)
         bar.after(300, run)
     except Exception:                                           # noqa: BLE001

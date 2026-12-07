@@ -20,10 +20,10 @@ def _icon_image():
     try:
         from PIL import Image
         here = sys._MEIPASS if getattr(sys, "frozen", False) else os.path.dirname(__file__)
-        ico = os.path.join(here, "icons", "atelier.ico")
-        if os.path.exists(ico):
-            im = Image.open(ico)
-            return im.convert("RGBA").resize((32, 32), Image.LANCZOS)
+        for ico in (os.path.join(here, "icons", "atelier.ico"), os.path.join(here, "atelier.ico")):
+            if os.path.exists(ico):
+                im = Image.open(ico)
+                return im.convert("RGBA").resize((32, 32), Image.LANCZOS)
         return None
     except Exception:                                               # noqa: BLE001
         return None

@@ -841,6 +841,42 @@ def create_project(name):
     return "ok", f"Created project '{prefix}_{name}'{src}.", folder_rel(folder)
 
 
+def ensure_project_for_prefix(prefix, hint="Imported"):
+    """The project folder for a given NN prefix, creating NN_<hint> when missing.
+    Used by imports so a part keeps its own project's number instead of being
+    renumbered into whatever folder the import targeted. Returns (level, message, folder_rel)."""
+    prefix = str(prefix)
+    for p in list_projects():
+        if p["prefix"] == prefix:
+            return "ok", f"Using existing project '{os.path.basename(p['folder'])}'.", p["folder"]
+    name = re.sub(r"^\d{2,3}_", "", str(hint or ""))          # drop a leading 02_ from the source folder name
+    name = re.sub(r"[^\w \-]", "", name).strip(" _-") or "Imported"
+    if validate_new_name(name):
+        name = "Imported"
+    root = project_root_abs()
+    os.makedirs(root, exist_ok=True)
+    base = f"{prefix}_{name}"
+    folder = os.path.join(root, base)
+    i = 2
+    while os.path.exists(folder):
+        folder = os.path.join(root, f"{base}_{i}")
+        i += 1
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        c.execute("INSERT OR REPLACE INTO projects (prefix, name, folder, created, created_by) VALUES (?,?,?,?,?)",
+                  (prefix, os.path.basename(folder)[len(prefix) + 1:], folder_rel(folder), now_ts(), USER_NAME))
+    os.makedirs(folder)
+    template = _project_template_dir()
+    subs = _copy_folder_layout(template, folder) if template else []
+    top = {s.split(os.sep)[0].lower() for s in subs}
+    if not (top & PART_FOLDER_NAMES) and not (top & ASM_FOLDER_NAMES):
+        for s in DEFAULT_PROJECT_SUBFOLDERS:
+            os.makedirs(os.path.join(folder, s), exist_ok=True)
+            subs.append(s)
+    log_audit("[projects]", "Project Created", "", f"{os.path.basename(folder)} (by import)")
+    return "ok", f"Created project '{os.path.basename(folder)}' to house the imported parts.", folder_rel(folder)
+
+
 def _max_existing(c, prefix, kind):
     cands = set(INDEX.files)
     for fn, pn in c.execute("SELECT filename, part_number FROM files WHERE filename LIKE ? OR part_number LIKE ?",
@@ -1459,7 +1495,8 @@ def pn_in_use(pn):
         return False
 
 
-def add_files_to_vault(paths, target_rel, comment=""):
+def add_files_to_vault(paths, target_rel, comment="", added=None):
+    """added: optional list to append (name, destination_path) for each file added."""
     results = []
     dest_dir = folder_abs(target_rel)
     if is_under(dest_dir, HISTORY_DIR):
@@ -1477,17 +1514,30 @@ def add_files_to_vault(paths, target_rel, comment=""):
         parsed = parse_pn(stem)
         if numbering:
             prefix, kind = numbering
-            if parsed and parsed[0] == prefix:
+            if parsed and parsed[0] != prefix:
+                # Numbered for ANOTHER project (e.g. 02_… into 01_Parts): house it in its
+                # own project (creating the project if needed) and keep its number there,
+                # instead of renumbering it into this folder.
+                hint = os.path.basename(os.path.dirname(os.path.abspath(src)))
+                lvl, msg, proj_folder = ensure_project_for_prefix(parsed[0], hint)
+                if lvl != "ok":
+                    results.append(("error", f"{orig}: {msg}"))
+                    continue
+                sub = "Assemblies" if parsed[1] == "A" else "Parts"
+                sub_rel = proj_folder.replace("/", os.sep) + os.sep + sub
+                os.makedirs(folder_abs(sub_rel), exist_ok=True)
+                results.extend(add_files_to_vault(
+                    [src], sub_rel,
+                    comment or f"Imported from {src} into project {parsed[0]} (number kept)",
+                    added=added))
+                continue
+            if parsed:
                 # A number that belongs to THIS project: keep it, unless it is taken.
                 if pn_in_use(parsed[3]):
                     results.append(("warn", f"Skipped '{orig}': part number {parsed[3]} is already used in the vault."))
                     continue
                 pn = parsed[3]
             else:
-                # Unnumbered, or numbered for ANOTHER project (e.g. 02_… into 01_Parts):
-                # give it the next number of this folder's series so folder and number agree.
-                if parsed:
-                    note = f" (renumbered from {parsed[3]}, which belongs to project {parsed[0]})"
                 try:
                     pn = reserve_number(prefix, kind)
                 except ValueError as e:
@@ -1511,6 +1561,8 @@ def add_files_to_vault(paths, target_rel, comment=""):
         log_audit(name, "Added to Vault", "A-01", (comment or f"Imported from {src}") + note)
         renamed = f" as '{name}'" if name != orig else ""
         results.append(("ok", f"Added '{orig}'{renamed} to '{folder}'.{note}"))
+        if added is not None:
+            added.append((name, dst))
     return results
 
 
@@ -2944,7 +2996,11 @@ class AtelierApp:
         """The window's X: hide to the background (tray) instead of quitting."""
         if self._background_mode():
             self._ensure_tray()
-            self.root.withdraw()
+            if self._tray_icon is not None:
+                self.root.withdraw()          # tray icon is there to reopen it
+            else:
+                self.root.iconify()           # no tray icon available: minimise, so it
+                                             # stays reachable from the taskbar
         else:
             self._really_quit()
 
@@ -4224,7 +4280,8 @@ class AtelierApp:
                 f"{numbered} of the {len(files)} file(s) already carry a part number in their name "
                 "(e.g. 01_0009…).\n\n"
                 "Yes - keep those numbers (a number already used in the vault is skipped; a number from\n"
-                "ANOTHER project, e.g. 02_… into this 01_ folder, is renumbered into this folder's series).\n"
+                "ANOTHER project, e.g. 02_…, is moved to that project's folder - the project is created if\n"
+                "it doesn't exist yet - and keeps its number there).\n"
                 "No - ignore them and give every file the next number in the folder.",
                 parent=self.root)
         else:
@@ -4291,12 +4348,26 @@ class AtelierApp:
                 cmd += ["--plugin-limits", lim]
             ok, msg, _res = _run(cmd, out, 600, "solidcraft-cli")
             if ok:
+                added = []
                 try:
-                    res = add_files_to_vault([out], folder)
+                    res = add_files_to_vault([out], folder, added=added)
                     ok = any(l == "ok" for l, _m in res)
                     msg = " ".join(m for _l, m in res)
                 except (OSError, sqlite3.Error, ValueError) as e:
                     ok, msg = False, f"the vault refused it: {e}"
+                if ok:
+                    # give the new part an STL companion right away, so its 3D
+                    # preview works without a manual ⚡ Rebuild mesh
+                    for _nm, dst in added:
+                        if os.path.splitext(dst)[1].lower() in CAD_MODEL_EXTS:
+                            try:
+                                stl, mmsg = generate_stl_companion(dst)
+                                if stl:
+                                    msg += "  (mesh generated for the preview)"
+                                elif mmsg:
+                                    msg += f"  (no mesh: {mmsg})"
+                            except Exception:                   # noqa: BLE001
+                                pass
             results.append((name, ok, msg))
         self.root.after(0, lambda i=len(files): bar.config(value=i))
         shutil.rmtree(tmp, ignore_errors=True)
