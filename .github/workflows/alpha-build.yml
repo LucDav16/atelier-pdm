@@ -19,12 +19,12 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            artifact: AtelierPDM-3.2.8-alpha-windows-x64.zip
+            plat: windows-x64
           - os: ubuntu-22.04
-            artifact: AtelierPDM-3.2.8-alpha-linux-x64.zip
+            plat: linux-x64
             needs_tk: true
           - os: macos-latest
-            artifact: AtelierPDM-3.2.8-alpha-macos-arm64.zip
+            plat: macos-arm64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -52,13 +52,15 @@ jobs:
         shell: bash
         run: |
           cd "dist/Atelier PDM"
-          python -c "import shutil, os; shutil.make_archive(os.path.join('..', '..', os.environ['ARTIFACT']), 'zip', root_dir='.')"
+          # make_archive appends ".zip" itself - pass the base name without it
+          python -c "import shutil, os; b=os.environ['ARTIFACT']; b=b[:-4] if b.endswith('.zip') else b; shutil.make_archive(os.path.join('..', '..', b), 'zip', root_dir='.')"
         env:
-          ARTIFACT: ${{ matrix.artifact }}
+          ARTIFACT: AtelierPDM-${{ steps.ver.outputs.APPVER }}-${{ matrix.plat }}.zip
 
       - name: Publish/refresh the alpha-untested prerelease
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARTIFACT: AtelierPDM-${{ steps.ver.outputs.APPVER }}-${{ matrix.plat }}.zip
         shell: bash
         run: |
           set -e
@@ -67,4 +69,8 @@ jobs:
             gh release create "$TAG" --prerelease --title "Alpha-untested (do not use in production)" \
               --notes "Automated alpha builds from branch \`test/next-release\`. **The Linux and macOS builds are UNTESTED ALPHAS and need development** - only the Windows build is tested (see PORTING.md for the porting status and test matrix). Report issues on the repo."
           fi
-          gh release upload "$TAG" "${{ matrix.artifact }}" --clobber
+          gh release upload "$TAG" "$ARTIFACT" --clobber
+          # drop stale alpha zips from earlier versions so only the current build is offered
+          for id in $(gh release view "$TAG" --json assets --jq '.assets[] | select(.name | test("AtelierPDM-.*-alpha-.*\\.zip$")) | select(.name != env.ARTIFACT) | .id'); do
+            gh release delete-asset "$TAG" "$id" --yes || true
+          done
