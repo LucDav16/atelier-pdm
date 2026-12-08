@@ -20,11 +20,14 @@ jobs:
         include:
           - os: windows-latest
             plat: windows-x64
+            alpha: false
           - os: ubuntu-22.04
             plat: linux-x64
+            alpha: true
             needs_tk: true
           - os: macos-latest
             plat: macos-arm64
+            alpha: true
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -55,12 +58,13 @@ jobs:
           # make_archive appends ".zip" itself - pass the base name without it
           python -c "import shutil, os; b=os.environ['ARTIFACT']; b=b[:-4] if b.endswith('.zip') else b; shutil.make_archive(os.path.join('..', '..', b), 'zip', root_dir='.')"
         env:
-          ARTIFACT: AtelierPDM-${{ steps.ver.outputs.APPVER }}-${{ matrix.plat }}.zip
+          # only the untested OS builds carry the "alpha" marker; the Windows zip does not
+          ARTIFACT: AtelierPDM-${{ steps.ver.outputs.APPVER }}${{ matrix.alpha && '-alpha' || '' }}-${{ matrix.plat }}.zip
 
       - name: Publish/refresh the alpha-untested prerelease
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ARTIFACT: AtelierPDM-${{ steps.ver.outputs.APPVER }}-${{ matrix.plat }}.zip
+          ARTIFACT: AtelierPDM-${{ steps.ver.outputs.APPVER }}${{ matrix.alpha && '-alpha' || '' }}-${{ matrix.plat }}.zip
         shell: bash
         run: |
           set -e
