@@ -814,8 +814,10 @@ def handle_request(req):
             items = []
             prefix = rel + "/" if rel else ""
             with E.db() as c:
+                # folder_path is stored with os.sep; accept both separators
                 rows = c.execute("SELECT filename, part_number, part_name, revision, locked_by"
-                                 " FROM files WHERE folder_path=? ORDER BY filename", (rel,)).fetchall()
+                                 " FROM files WHERE folder_path IN (?, ?) ORDER BY filename",
+                                 (rel, rel.replace("/", os.sep))).fetchall()
             for filename, pn, pname, rev, locked in rows:
                 try:
                     st = E.file_state(filename)[1]
@@ -979,9 +981,9 @@ def handle_request(req):
             stem = os.path.splitext(name)[0]
             try:
                 with E.db() as c:
-                    row = c.execute("SELECT filename FROM files WHERE folder_path=? AND "
+                    row = c.execute("SELECT filename FROM files WHERE folder_path IN (?, ?) AND "
                                     "(part_name LIKE ? OR filename LIKE ?) ORDER BY last_updated DESC LIMIT 1",
-                                    (folder, f"%{stem}%", f"%{stem}%")).fetchone()
+                                    (folder, folder.replace("/", os.sep), f"%{stem}%", f"%{stem}%")).fetchone()
                 if row:
                     name = row[0]
             except Exception:                                   # noqa: BLE001
